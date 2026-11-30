@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.19 (실제 리뷰 기준 선별 보완)
+                v2.8.20 (칭찬·불만 혼합 및 전시 상태 확인)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -259,6 +259,7 @@
         return {
             reviewNo: /^\d+$/.test(reviewNo) ? reviewNo : "",
             score, prodName, reviewText,
+            isHidden: /블라인드|비노출/.test(read(cell("전시상태"))),
             author: read(cell("등록자")),
             date: read(cell("리뷰등록일")),
             optionInfo: read(cell("옵션", "옵션명")),
@@ -415,6 +416,11 @@
             .replace(/잘\s*안\s*찢어져요(?=[\s.!?,。~^]|$)/gu, " ")
             .replace(/얇아서(?=[^.!?。]{0,25}넣어\s*두기\s*편)/gu, " ")
             .replace(/건조한(?=\s*(?:아이|아기)?\s*피부를\s*촉촉)/gu, " ")
+            .replace(/끈적임(?:이|도)?\s*(?:없이|없고)(?=[\s.!?,。]|$)/gu, " ")
+            .replace(/(?:마르지\s*않는|마르지\s*않게|건조하지\s*않아|수분\s*마름\s*없이|너무\s*얇지도\s*않구)(?=[\s.!?,。]|$)/gu, " ")
+            .replace(/포장\s*상태(?:도|가|는)?\s*(?:(?:아주|정말|매우)\s*)?(?:좋아요|좋습니다|깔끔해요)(?=[\s.!?,。]|$)/gu, " ")
+            .replace(/유통기한(?:도|이|은)?\s*(?:(?:20)?\d{2}\s*년\s*\d{1,2}\s*월까지(?:라)?\s*)?(?=(?:(?:아주|아즈)\s*)?넉넉|오래\s*두고\s*써도\s*괜찮)/gu, " ")
+            .replace(/찢어질\s*걱정이\s*없어요(?=[\s.!?,。]|$)/gu, " ")
             .replace(/더러워지면\s*(?:그냥\s*)?버리(?:고|거나|면|는)/gu, " ");
     }
 
@@ -856,8 +862,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     // 2. HTML Table 컬럼 인덱스 동적 해석
     function resolveTableColIndexes(tableEl) {
-        let scoreColIdx = -1, prodColIdx = -1, optionColIdx = -1, contentColIdx = -1, replyColIdx = -1, reviewNoColIdx = -1;
-        if (!tableEl) return { scoreColIdx, prodColIdx, optionColIdx, contentColIdx, replyColIdx, reviewNoColIdx };
+        let scoreColIdx = -1, prodColIdx = -1, optionColIdx = -1, contentColIdx = -1, replyColIdx = -1, reviewNoColIdx = -1, displayColIdx = -1;
+        if (!tableEl) return { scoreColIdx, prodColIdx, optionColIdx, contentColIdx, replyColIdx, reviewNoColIdx, displayColIdx };
         const ths = Array.from(tableEl.querySelectorAll("thead th, thead td"));
         ths.forEach((th, idx) => {
             const h = (th.innerText || th.textContent || "").replace(/\s+/g, "");
@@ -866,9 +872,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (optionColIdx === -1 && (h.includes("옵션") || h.includes("단품") || h.includes("선택사항") || h.includes("옵션정보"))) optionColIdx = idx;
             if (contentColIdx === -1 && (h.includes("리뷰내용") || h === "내용")) contentColIdx = idx;
             if (replyColIdx === -1 && (h.includes("답글") || h.includes("답변"))) replyColIdx = idx;
+            if (h === "전시상태") displayColIdx = idx;
             if (reviewNoColIdx === -1 && (h.includes("리뷰글번호") || h.includes("글번호") || h.includes("리뷰번호") || h.includes("번호"))) reviewNoColIdx = idx;
         });
-        return { scoreColIdx, prodColIdx, optionColIdx, contentColIdx, replyColIdx, reviewNoColIdx };
+        return { scoreColIdx, prodColIdx, optionColIdx, contentColIdx, replyColIdx, reviewNoColIdx, displayColIdx };
     }
 
     // AngularJS Scope에서 단일 리뷰 데이터 객체 탐색
@@ -1020,7 +1027,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     // 스마트스토어 상단 검색창에 판매자가 직접 입력/선택한 검색 조건 감지
     // 스마트스토어 HTML Table의 1개 행(tr)에 대한 전방위 정밀 데이터 추출기
     function extractSmartStoreRowData(tr, colIndexes, globalList = []) {
-        const { scoreColIdx = -1, prodColIdx = -1, optionColIdx = -1, contentColIdx = -1, replyColIdx = -1, reviewNoColIdx = -1 } = colIndexes || {};
+        const { scoreColIdx = -1, prodColIdx = -1, optionColIdx = -1, contentColIdx = -1, replyColIdx = -1, reviewNoColIdx = -1, displayColIdx = -1 } = colIndexes || {};
         const tds = Array.from(tr.querySelectorAll("td"));
         const rowText = (tr.innerText || "").replace(/\s+/g, " ");
 
@@ -1103,6 +1110,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             optionInfo,
             reviewText,
             score,
+            isHidden: /블라인드|비노출/.test(tds[displayColIdx]?.textContent || ""),
             isAnswered,
             rawItem,
             rowText
@@ -1365,7 +1373,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         "베베숲 시그니처 블루 에코 20매 휴대 12팩 캡 생분해 원단",
         "베베숲 센시티브 20매 휴대 캡 12팩",
         "베베숲 제로 플레인 20매 휴대 캡 16팩",
-        "베베숲 시그니처 위드블루 70매 캡 10팩"
+        "베베숲 시그니처 위드블루 70매 캡 10팩",
+        "베베숲 제로 플레인 80매 캡 20팩",
+        "베베숲 시그니처 위드 레드 70매 캡 5팩+5팩",
+        "베베숲 프리미어 70매 캡 10팩",
+        "베베숲 센시티브 36매 슬림 캡 12팩",
+        "베베숲 라이트 80매 캡 20팩",
+        "베베숲 시그니처 위드 블루 70매 캡 5팩+5팩"
     ].map(name => name.replace(/\s+/g, "")));
 
     function classifyProductCategory(prodName, optionInfo = "") {
@@ -1440,6 +1454,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         const text = reviewText.replace(/\s+/g, " ");
         const issueText = getReviewIssueText(text);
+        if (/불편해|힘(?:이)?\s*많이\s*들|장수[^.!?。]{0,12}늘(?:려|릴)|(?:좀\s*|생각보다\s*)얇(?:았|은데|지만)|크기(?:가|는)?\s*(?:더\s*)?작|비싸지만|가격(?:은|이)?\s*(?:좀\s*)?부담|얇은\s*편입니다|물이\s*점점\s*많|속은\s*기분/u.test(issueText)) return "complaint";
         if (getSpecificComplaint(issueText) || badWords.some(word => issueText.includes(word))) return "complaint";
         if (/얇은\s*편이고|얇긴\s*한데|향이\s*좀\s*있|향이[^.!?。]{0,18}무향이\s*좋|캡\s*없는\s*상품(?:도|이)?\s*나왔으면|가격이\s*부담/u.test(issueText)) return "complaint";
         if (/만족스럽지|만족하지\s*않|불만족|좋지는?\s*않|좋지\s*못|추천하지\s*않|추천\s*안|(?:마음|맘)에\s*(?:안\s*들|들지\s*않)|기대\s*(?:이하|만큼은?\s*아니)|(?:뽑기|꺼내기|쓰기|사용하기)(?:가|는)?\s*(?:힘들|어렵|불편)|(?:배송|택배|도착)[^.!?。]{0,35}(?:(?:며칠|몇\s*주|일주일|[3-9]\s*일)(?:이나|씩)?\s*기다|너무\s*오래\s*걸)/u.test(text)) {
@@ -1447,9 +1462,12 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
         if (score === 3 && (Array.from(text.replace(/\s/g, "")).length < 5 ||
             /보통|무난|그럭저럭|나쁘지|긴\s*(하지만|한데)|지만|다만/u.test(text))) return "notPraise";
+        if (/아직\s*(?:사용\s*전|사용하진\s*않|써\s*보지\s*않)|써\s*보고\s*좋으면|상세한\s*판단은\s*다음/u.test(text)) return "notPraise";
 
         const positive = /좋아요|좋네요|좋습니다|좋았|좋고|좋은\s*거\s*같|만족|추천해|추천합니다|잘\s*(?:쓰|쓸|사용|닦)|(?:마음|맘)에\s*들|배송(?:이|도)?\s*빠르|부드러워|부드럽습니다|촉촉해|최고|훌륭|정착/u;
         if (positive.test(text)) return null;
+        if (score >= 4 && /마르지\s*않(?:고|아서)[^.!?。]{0,12}편해요/u.test(text)) return null;
+        if (score >= 4 && /(?:마음|맘)에\s*드(?:니|네요)|(?:마음|맘)에\s*듭니다|좋아용|조아요|좋어요|좋아해요|추천드려|향(?:이|도)?\s*(?:(?:넘|너무|정말|매우)\s*)?좋아서|(?:쓰기|사용하기|다니기|뽑혀서)\s*편(?:한|해요)|계속\s*(?:사용|쓰)|늘\s*사용|(?:몇|\d+)\s*년째[^.!?。]{0,18}(?:쓰|사용)|애용|필수[템품탬]|다시\s*주문|매번\s*(?:주문|쓰)|다음에\s*또\s*이용|가성비[^.!?。]{0,15}이만한게\s*없|좋은\s*물티슈/u.test(text)) return null;
         if (score >= 4 && /굿|재구매|늘\s*쓰|항상\s*(?:쓰|사|구매)|꾸준히\s*(?:쓰|사용|구매)|믿고\s*(?:쓰|사|구매)|또\s*(?:살|시킬|구매|주문)|계속\s*구매|이것만\s*사용|(?:베베숲만|이거만)\s*써|자주\s*사는|결국\s*여기로\s*돌아|쟁여템|배송(?:이|도)?\s*(?:(?:엄청|진짜|정말|너무)\s*)?(?:빠르|빨라)|빠른\s*배송\s*감사|좋은\s*(?:상품|제품|사이즈)|제품도\s*좋|좋으네요|좋아여|좋[다아]\s*하시|좋아하세요|좋다고\s*하네|(?:패키지|디자인)(?:가|이)?\s*(?:참\s*)?(?:이쁘|예쁘)|마음이\s*편|(?:마음|맘)에\s*드네|도톰하고|두께도\s*(?:도톰|적당|괜찮)|두껍고\s*쓸만|(?:가성비|가격\s*대비)\s*(?:좋|괜찮)|가격(?:도|이)?\s*저렴|잘\s*맞아요|잘\s*샀|편리해요|편합니다|편하고|들고\s*다니기\s*딱|휴대용으로\s*딱|촉촉하게\s*(?:잘|해)|튼튼해요|최신\s*제조\s*상품[^.!?。]{0,35}넉넉하게/u.test(text)) return null;
         return "notPraise";
     }
@@ -1603,7 +1621,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         let otherCategory = 0;
         let unknownCategory = 0;
-        const excluded = { answered: 0, lowScore: 0, complaint: 0, notPraise: 0, unreadable: 0 };
+        const excluded = { answered: 0, hidden: 0, lowScore: 0, complaint: 0, notPraise: 0, unreadable: 0 };
         const selectedReviewNumbers = new Set();
         const candidates = [];
         let firstReviewNo = "";
@@ -1622,6 +1640,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             }
             if (detectedCategory !== category) {
                 otherCategory++;
+                return;
+            }
+            if (rowData.isHidden) {
+                excluded.hidden++;
                 return;
             }
             if (isAnswered) {
@@ -1652,10 +1674,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (batch.length === 0) return { status: "EMPTY", ...summary };
 
         const wanted = new Set(batch);
-        await visitReviewPage(reviewInfo, ({ reviewNo }, checkbox) => {
+        await visitReviewPage(reviewInfo, (row, checkbox) => {
             if (!checkbox || checkbox.disabled) return;
-            if (checkbox.checked !== wanted.has(reviewNo)) checkbox.click();
-            if (checkbox.checked && wanted.has(reviewNo)) selectedReviewNumbers.add(reviewNo);
+            const eligible = wanted.has(row.reviewNo) && !row.isHidden && !row.isAnswered &&
+                classifyProductCategory(row.prodName, row.optionInfo) === category &&
+                getReviewExclusion(row.score, row.reviewText) === null && (!isGrid || row.replyStatusKnown);
+            if (checkbox.checked !== eligible) checkbox.click();
+            if (checkbox.checked && eligible) selectedReviewNumbers.add(row.reviewNo);
         });
         const selectedCount = selectedReviewNumbers.size;
         if (selectedCount !== batch.length) return { status: "SELECTION_FAILED" };
@@ -1727,7 +1752,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             `답글 작성 가능: ${result.eligible}건`,
             `선택한 상품군 중 작성 제외: ${excludedCount}건`,
             `  1~2점 ${result.excluded.lowScore}건 · 불만 감지 ${result.excluded.complaint}건`,
-            `  칭찬 기준 미충족 ${result.excluded.notPraise}건 · 이미 답글 등록 ${result.excluded.answered}건`,
+            `  칭찬 기준 미충족 ${result.excluded.notPraise}건 · 이미 답글 등록 ${result.excluded.answered}건 · 블라인드·비노출 ${result.excluded.hidden}건`,
             `  본문·평점·답글 상태 또는 선택 정보 미확인 ${result.excluded.unreadable}건`,
             `다른 상품군: ${result.otherCategory}건 · 상품군 미확인: ${result.unknownCategory}건`
         ];
