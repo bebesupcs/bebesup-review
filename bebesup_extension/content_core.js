@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.20 (칭찬·불만 혼합 및 전시 상태 확인)
+                v2.8.21 (전자동 연속 등록 & 최신 안전 필터 통합)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -56,11 +56,16 @@
                 <option value="DETERGENT">🫧 세제</option>
             </select>
 
+            <select id="bebesup-run-mode" style="font-size:11px; padding:3px 7px; border-radius:15px; border:1.5px solid #00b050; color:#00692f; outline:none; font-weight:bold; background:#f0fdf4;">
+                <option value="AUTO_ALL" selected>🚀 전자동 연속 실행 (자동 등록·반복)</option>
+                <option value="MANUAL_DRAFT">👀 답글 작성 테스트 (등록 안 누름)</option>
+            </select>
+
             <button id="bebesup-test-btn" type="button" style="background:#fff8e1; color:#9a3700; border:1px solid #f0a447; padding:6px 12px; border-radius:20px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
                 선별 테스트
             </button>
             <button id="bebesup-run-btn" style="background:#00b050; color:white; border:none; padding:6px 14px; border-radius:20px; font-size:11px; font-weight:bold; cursor:pointer; transition:all 0.2s; white-space:nowrap;">
-                ▶ 답글 작성 테스트
+                ▶ 자동 실행 시작
             </button>
 
             <!-- 📊 실시간 AI 분석 대시보드 버튼 -->
@@ -1559,6 +1564,20 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     // ========================================================
     const runBtn = panel.querySelector("#bebesup-run-btn");
     const catSelect = panel.querySelector("#bebesup-target-cat");
+    const modeSelect = panel.querySelector("#bebesup-run-mode");
+
+    function getIdleRunBtnText() {
+        return modeSelect.value === "AUTO_ALL" ? "▶ 자동 실행 시작" : "▶ 답글 작성 테스트";
+    }
+
+    let preparingReply = false;
+    let isAutoLoopRunning = false;
+
+    modeSelect.onchange = () => {
+        if (!preparingReply && !isAutoLoopRunning) {
+            runBtn.innerText = getIdleRunBtnText();
+        }
+    };
 
     // 모든 프레임 및 상위 도큐먼트 통합 수집
     function getAllDocs() {
@@ -1595,6 +1614,78 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         return null;
     }
 
+    async function refreshReviewList(targetDoc = document) {
+        const sBtn = findSearchButton(targetDoc);
+        if (!sBtn) return false;
+        sBtn.focus();
+        sBtn.click();
+        await sleep(2200);
+        return true;
+    }
+
+    // 답글 작성 모달의 [등록] 버튼 클릭 및 확인(Confirm) 팝업 자동 승인
+    async function submitReplyModal(modalInfo, selectedCount) {
+        const { modal, doc } = modalInfo;
+        await sleep(500);
+
+        const submitCandidates = Array.from(modal.querySelectorAll("button, a, input[type='button'], input[type='submit'], [role='button'], .btn"));
+        const submitBtn = submitCandidates.find(b => {
+            if (b.disabled || !isVisible(b)) return false;
+            const txt = (b.innerText || b.value || b.textContent || "").trim().replace(/\s+/g, "");
+            return txt === "등록" || txt === "저장" || txt === "답글등록" ||
+                (txt.includes("등록") && !txt.includes("미등록") && !txt.includes("취소"));
+        });
+        if (!submitBtn) return { status: "NO_SUBMIT_BUTTON" };
+
+        const win = doc.defaultView || window;
+        submitBtn.focus();
+        submitBtn.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: win }));
+        submitBtn.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: win }));
+        submitBtn.click();
+
+        let alreadyAnsweredWarn = false;
+        for (let step = 0; step < 15; step++) {
+            await sleep(600);
+            let clickedConfirm = false;
+
+            const docsToCheck = [doc, document].filter((d, i, arr) => d && arr.indexOf(d) === i);
+            for (const d of docsToCheck) {
+                const layerCandidates = Array.from(d.querySelectorAll("div.modal, .modal-content, [role='dialog'], [role='alertdialog'], .n-layer-popup, .btn_layer, div[class*='layer_popup'], div[class*='modal'], div[class*='popup']"));
+                for (const layer of layerCandidates.reverse()) {
+                    if (layer === modal || layer.closest("#bebesup-helper-panel") || !isVisible(layer)) continue;
+                    const layerText = (layer.innerText || "").replace(/\s+/g, " ");
+                    if (/이미\s*답글|이미\s*작성/.test(layerText)) alreadyAnsweredWarn = true;
+
+                    const confirmBtn = Array.from(layer.querySelectorAll("button, a.btn, input[type='button'], input[type='submit'], [role='button']"))
+                        .find(b => {
+                            if (b === submitBtn || b.disabled || !isVisible(b) || b.closest("#bebesup-helper-panel")) return false;
+                            const txt = (b.innerText || b.value || b.textContent || "").trim().replace(/\s+/g, "");
+                            return txt === "확인" || txt === "예" || txt === "네" || txt === "승인";
+                        });
+                    if (confirmBtn) {
+                        confirmBtn.focus();
+                        confirmBtn.click();
+                        clickedConfirm = true;
+                        break;
+                    }
+                }
+                if (clickedConfirm) break;
+            }
+
+            if (clickedConfirm) continue;
+
+            const stillOpen = findReplyModalInfo(doc);
+            if (!stillOpen) {
+                await sleep(500);
+                if (alreadyAnsweredWarn) return { status: "ALREADY_ANSWERED_WARN" };
+                return { status: "REGISTERED", count: selectedCount };
+            }
+        }
+
+        if (alreadyAnsweredWarn) return { status: "ALREADY_ANSWERED_WARN" };
+        return { status: "SUBMIT_NOT_CLOSED" };
+    }
+
     // 카테고리 표시명 변환 헬퍼 함수
     function getCategoryLabel(cat) {
         if (cat === "SKINCARE") return "스킨케어";
@@ -1603,7 +1694,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     }
 
     // 단일 배치(50개) 처리 함수
-    async function prepareReplyBatch(category, testOnly = false, visited = new Set()) {
+    async function prepareReplyBatch(category, testOnly = false, visited = new Set(), options = {}) {
+        const { autoSubmit = false, processedReviewNos = null } = options;
         const catLabel = getCategoryLabel(category);
         // 🌿 물티슈/전라인 전용 정성 공식 답글
         let replyMsg = "안녕하세요. 베베숲입니다. 소중한 리뷰 감사드립니다.\n언제나 아기 피부에 닿는 만큼 더욱 순하고 도톰하게 정성을 담겠습니다.\n궁금한 점이 생기시면 언제든 편하게 말씀해 주세요😊\n앞으로도 만족스러운 경험을 드릴 수 있도록 노력하겠습니다💚";
@@ -1646,7 +1738,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 excluded.hidden++;
                 return;
             }
-            if (isAnswered) {
+            if (isAnswered || (processedReviewNos && reviewNo && processedReviewNos.has(reviewNo))) {
                 excluded.answered++;
                 return;
             }
@@ -1677,6 +1769,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         await visitReviewPage(reviewInfo, (row, checkbox) => {
             if (!checkbox || checkbox.disabled) return;
             const eligible = wanted.has(row.reviewNo) && !row.isHidden && !row.isAnswered &&
+                !(processedReviewNos && processedReviewNos.has(row.reviewNo)) &&
                 classifyProductCategory(row.prodName, row.optionInfo) === category &&
                 getReviewExclusion(row.score, row.reviewText) === null && (!isGrid || row.replyStatusKnown);
             if (checkbox.checked !== eligible) checkbox.click();
@@ -1685,7 +1778,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const selectedCount = selectedReviewNumbers.size;
         if (selectedCount !== batch.length) return { status: "SELECTION_FAILED" };
 
-        runBtn.innerText = `⏳ [${catLabel}] ${selectedCount}개 작성 중...`;
+        if (!autoSubmit) {
+            runBtn.innerText = `⏳ [${catLabel}] ${selectedCount}개 작성 중...`;
+        }
 
         // 1. 답글작성 버튼 탐색 (테이블 인근 툴바 및 전역/iframe)
         const replyBtn = findBatchReplyButton(reviewInfo.doc);
@@ -1721,22 +1816,34 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         nativeSetter.call(replyBox, replyMsg);
         replyBox.dispatchEvent(new Event("input", { bubbles: true }));
         replyBox.dispatchEvent(new Event("change", { bubbles: true }));
-        return { status: "READY", count: selectedCount };
+
+        if (!autoSubmit) {
+            return { status: "READY", count: selectedCount };
+        }
+
+        const submitResult = await submitReplyModal(modalInfo, selectedCount);
+        if (submitResult.status === "REGISTERED" && processedReviewNos) {
+            for (const num of selectedReviewNumbers) processedReviewNos.add(num);
+        }
+        return { ...submitResult, reviewInfo };
     }
 
-    async function findAndPrepareReplyBatch(category) {
+    async function findAndPrepareReplyBatch(category, options = {}) {
         const visited = new Set();
         let checkedPages = 0;
         let checkedReviews = 0;
         while (true) {
-            const result = await prepareReplyBatch(category, false, visited);
+            if (options.shouldStop?.()) return { status: "STOPPED", checkedPages, checkedReviews };
+            const result = await prepareReplyBatch(category, false, visited, options);
             if (result.status !== "EMPTY") return result;
             checkedPages++;
             checkedReviews += result.checked;
             const pager = getReviewPager(result.reviewInfo);
-            if (!pager) return { status: "PAGER_UNCONFIRMED", checkedPages, checkedReviews };
-            if (!pager.next) return { status: "EMPTY", checkedPages, checkedReviews };
-            runBtn.innerText = "⏳ 다음 페이지에서 답글 후보 찾는 중...";
+            if (!pager) return { status: "PAGER_UNCONFIRMED", checkedPages, checkedReviews, reviewInfo: result.reviewInfo };
+            if (!pager.next) return { status: "EMPTY", checkedPages, checkedReviews, reviewInfo: result.reviewInfo };
+            if (!options.autoSubmit) {
+                runBtn.innerText = "⏳ 다음 페이지에서 답글 후보 찾는 중...";
+            }
             if (!await advanceReviewPage(result.reviewInfo, pager)) return { status: "PAGE_CHANGE_FAILED" };
         }
     }
@@ -1762,9 +1869,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         alert(lines.join("\n"));
     }
 
-    let preparingReply = false;
     testBtn.onclick = async () => {
-        if (preparingReply) return;
+        if (preparingReply || isAutoLoopRunning) return;
         preparingReply = true;
         testBtn.disabled = true;
         testBtn.innerText = "페이지 검사 중...";
@@ -1782,20 +1888,126 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
     };
 
+    const statusMessages = {
+        WAIT: noReviewsMessage,
+        PAGE_REPEAT: "같은 리뷰 페이지가 다시 표시되어 탐색을 중단했습니다.",
+        PAGE_CHANGE_FAILED: "다음 페이지의 리뷰가 표시되는지 확인하지 못했습니다.",
+        SELECTION_FAILED: "답글 대상 리뷰 전체를 선택하지 못해 작성창을 열지 않았습니다.",
+        NO_BUTTON: "스마트스토어의 답글작성 버튼을 찾지 못했습니다.",
+        NO_REPLY_FIELD: "일괄 답글 창의 두 번째 입력칸을 확인하지 못했습니다.",
+        REVIEW_NUMBER_MISMATCH: "선택한 리뷰와 답글 창에 표시된 리뷰 글번호가 일치하지 않아 중단했습니다.",
+        NO_SUBMIT_BUTTON: "답글 작성 창에서 [등록] 버튼을 찾지 못해 안전 중단했습니다.",
+        SUBMIT_NOT_CLOSED: "답글 [등록] 클릭 후 창이 닫히지 않아 안전 중단했습니다. 화면을 확인해 주세요."
+    };
+
+    async function runAutoLoop(category) {
+        isAutoLoopRunning = true;
+        const processedReviewNos = new Set();
+        let totalSuccess = 0;
+        let recheckedAfterSearch = false;
+
+        panel.style.border = "2px solid #d32f2f";
+        runBtn.style.background = "#d32f2f";
+        runBtn.innerText = "⏹ 자동실행 중지 (누적 0건)";
+        catSelect.disabled = true;
+        modeSelect.disabled = true;
+        testBtn.disabled = true;
+        analyzeBtn.disabled = true;
+
+        try {
+            while (isAutoLoopRunning) {
+                const result = await findAndPrepareReplyBatch(category, {
+                    autoSubmit: true,
+                    processedReviewNos,
+                    shouldStop: () => !isAutoLoopRunning
+                });
+
+                if (result.status === "STOPPED" || !isAutoLoopRunning) {
+                    alert(`⏹ 자동 실행이 중지되었습니다.\n(현재까지 총 ${totalSuccess}건 답글 등록 완료)`);
+                    return;
+                }
+
+                if (result.status === "REGISTERED") {
+                    totalSuccess += result.count;
+                    recheckedAfterSearch = false;
+                    runBtn.innerText = `⏹ 자동실행 중지 (누적 ${totalSuccess}건)`;
+                    await sleep(1800);
+                    continue;
+                }
+
+                if (result.status === "ALREADY_ANSWERED_WARN") {
+                    runBtn.innerText = `⏳ 이미 작성된 건 감지, 목록 갱신 중... (누적 ${totalSuccess}건)`;
+                    await refreshReviewList(result.reviewInfo?.doc || document);
+                    await sleep(1500);
+                    continue;
+                }
+
+                if (result.status === "EMPTY" || result.status === "PAGER_UNCONFIRMED") {
+                    if (totalSuccess > 0 && !recheckedAfterSearch) {
+                        recheckedAfterSearch = true;
+                        runBtn.innerText = `⏳ 남은 미답변 리뷰 최종 확인 중... (누적 ${totalSuccess}건)`;
+                        const refreshed = await refreshReviewList(result.reviewInfo?.doc || document);
+                        if (refreshed) {
+                            await sleep(1500);
+                            continue;
+                        }
+                    }
+
+                    if (totalSuccess > 0) {
+                        alert(`🎉 [베베숲 AI] [${getCategoryLabel(category)}] 자동 답글 등록 완료!\n\n총 ${totalSuccess}건의 칭찬 리뷰에 답글이 성공적으로 등록되었습니다.\n(1~2점 및 불만/비노출 리뷰는 안전하게 제외되었습니다.)`);
+                    } else if (result.status === "PAGER_UNCONFIRMED") {
+                        alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했지만 작성 대상이 없었습니다. 다음 페이지 버튼을 확인하지 못했습니다.`);
+                    } else {
+                        alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했습니다. 마지막 페이지까지 답글 작성 가능한 리뷰가 없습니다.`);
+                    }
+                    return;
+                }
+
+                alert(`⚠️ 자동 실행이 안전 중단되었습니다. (누적 ${totalSuccess}건 완료)\n\n사유: ${statusMessages[result.status] || result.status}`);
+                return;
+            }
+        } catch (error) {
+            alert(`⚠️ 자동 실행 중 오류가 발생했습니다 (누적 ${totalSuccess}건 완료): ${error.message}`);
+        } finally {
+            isAutoLoopRunning = false;
+            panel.style.border = "2px solid #00b050";
+            runBtn.style.background = "#00b050";
+            runBtn.innerText = getIdleRunBtnText();
+            catSelect.disabled = false;
+            modeSelect.disabled = false;
+            testBtn.disabled = false;
+            analyzeBtn.disabled = false;
+        }
+    }
+
     runBtn.onclick = async () => {
+        if (isAutoLoopRunning) {
+            isAutoLoopRunning = false;
+            runBtn.innerText = "⏳ 현재 배치 후 중지 중...";
+            return;
+        }
         if (preparingReply || findReplyModalInfo(document)) return;
+
+        const category = catSelect.value;
+        const mode = modeSelect.value;
+
+        if (mode === "AUTO_ALL") {
+            await runAutoLoop(category);
+            return;
+        }
+
+        // MANUAL_DRAFT 모드 (등록 안 누르고 문구 입력까지만 테스트)
         preparingReply = true;
         runBtn.disabled = true;
         runBtn.innerText = "⏳ 리뷰 선별 중...";
         try {
-            const category = catSelect.value;
-            const result = await findAndPrepareReplyBatch(category);
+            const result = await findAndPrepareReplyBatch(category, { autoSubmit: false });
             if (result.status === "READY") {
                 runBtn.innerText = `✅ 답글 ${result.count}건 입력 완료`;
                 return;
             }
 
-            runBtn.innerText = "▶ 답글 작성 테스트";
+            runBtn.innerText = getIdleRunBtnText();
             if (result.status === "EMPTY") {
                 alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했습니다. 마지막 페이지까지 답글 작성 가능한 리뷰가 없습니다.`);
                 return;
@@ -1804,18 +2016,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했지만 작성 대상이 없었습니다. 다음 페이지 버튼을 확인하지 못했습니다.`);
                 return;
             }
-            const messages = {
-                WAIT: noReviewsMessage,
-                PAGE_REPEAT: "같은 리뷰 페이지가 다시 표시되어 탐색을 중단했습니다.",
-                PAGE_CHANGE_FAILED: "다음 페이지의 리뷰가 표시되는지 확인하지 못했습니다.",
-                SELECTION_FAILED: "답글 대상 리뷰 전체를 선택하지 못해 작성창을 열지 않았습니다.",
-                NO_BUTTON: "스마트스토어의 답글작성 버튼을 찾지 못했습니다.",
-                NO_REPLY_FIELD: "일괄 답글 창의 두 번째 입력칸을 확인하지 못했습니다.",
-                REVIEW_NUMBER_MISMATCH: "선택한 리뷰와 답글 창에 표시된 리뷰 글번호가 일치하지 않아 중단했습니다."
-            };
-            alert(messages[result.status] || "답글 작성창을 준비하지 못했습니다.");
+            alert(statusMessages[result.status] || "답글 작성창을 준비하지 못했습니다.");
         } catch (error) {
-            runBtn.innerText = "▶ 답글 작성 테스트";
+            runBtn.innerText = getIdleRunBtnText();
             alert(`답글 작성 준비 중 오류가 발생했습니다: ${error.message}`);
         } finally {
             preparingReply = false;
