@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.21 (전자동 연속 등록 & 최신 안전 필터 통합)
+                v2.8.22 (리뷰 목록 스크롤 재시도)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -193,7 +193,7 @@
         return partsByRow;
     }
 
-    async function visitReviewPage(info, visit) {
+    async function visitReviewPage(info, visit, phase = "scan") {
         const isGrid = info.type === "AG_GRID";
         const seen = new Set();
         const globalList = isGrid ? [] : getGlobalReviewList(info.doc);
@@ -225,18 +225,40 @@
         try {
             viewport.scrollTop = 0;
             await render();
-            const step = Math.max(1, Math.floor(viewport.clientHeight * 0.8));
+            if (viewport.scrollTop > 1) throw new Error("리뷰 목록의 시작 위치로 이동하지 못했습니다.");
+
             while (true) {
                 readRows();
                 const top = viewport.scrollTop;
                 const bottom = viewport.scrollHeight - viewport.clientHeight;
                 if (top >= bottom - 1) break;
-                viewport.scrollTop = Math.min(top + step, bottom);
-                await render();
-                if (viewport.scrollTop <= top) throw new Error("리뷰 페이지 끝까지 읽지 못했습니다.");
+                const step = Math.max(1, Math.floor(viewport.clientHeight * 0.8));
+                const target = Math.min(top + step, bottom);
+
+                let advanced = false;
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    if (!info.table.isConnected || !viewport.isConnected) {
+                        throw new Error("리뷰 목록이 다시 그려져 페이지 확인을 중단했습니다.");
+                    }
+
+                    viewport.scrollTop = target;
+                    await render();
+                    const actual = viewport.scrollTop;
+                    if (actual > top && actual <= target + 1) {
+                        advanced = true;
+                        break;
+                    }
+
+                    console.warn("[베베숲 AI] 리뷰 스크롤 이동 확인 실패", {
+                        phase, attempt, checked: seen.size, from: top, target, actual,
+                        scrollHeight: viewport.scrollHeight, viewportHeight: viewport.clientHeight
+                    });
+                    if (attempt < 3) await sleep(120);
+                }
+                if (!advanced) throw new Error("리뷰 페이지 끝까지 읽지 못했습니다.");
             }
         } finally {
-            viewport.scrollTop = originalTop;
+            if (viewport.isConnected) viewport.scrollTop = originalTop;
         }
         return seen.size;
     }
@@ -1774,7 +1796,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 getReviewExclusion(row.score, row.reviewText) === null && (!isGrid || row.replyStatusKnown);
             if (checkbox.checked !== eligible) checkbox.click();
             if (checkbox.checked && eligible) selectedReviewNumbers.add(row.reviewNo);
-        });
+        }, "select");
         const selectedCount = selectedReviewNumbers.size;
         if (selectedCount !== batch.length) return { status: "SELECTION_FAILED" };
 
