@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.36 (명확한 칭찬 먼저 등록)
+                v2.8.37 (배치마다 미답변 다시 조회)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -2290,6 +2290,11 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         return refreshReviewList(doc);
     }
 
+    async function refreshBatchReviewSearch(doc) {
+        const filtered = await prepareUnansweredReviewSearch(doc);
+        return { filtered, refreshed: filtered || await refreshReviewList(doc) };
+    }
+
     async function readAnswerColumn(gridInfo, read, shouldStop) {
         const { table, doc } = gridInfo;
         const viewport = [...table.querySelectorAll(".ag-body-horizontal-scroll-viewport, .ag-center-cols-viewport, .ag-body-viewport")]
@@ -2534,6 +2539,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             const recommended = [...report.candidates.values()].filter(row => row.recommended).length;
             const scope = report.usedUnansweredFilter ? "답글 미등록 검색" : "현재 검색에서 미답변만 선별";
             add(box, "p", `${scope} · ${report.pages}페이지 ${report.checked}건 확인 · 추천 ${recommended}건 · 직접 검토 ${report.candidates.size - recommended}건`);
+            if (report.batchSummary) add(box, "p", report.batchSummary);
             if (!report.complete) add(box, "p", "페이지를 끝까지 확인하지 못했습니다. 화면에 나온 후보만 승인할 수 있습니다.");
             const controls = add(box, "div");
             controls.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;align-items:center";
@@ -2657,7 +2663,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         PAGER_UNCONFIRMED: "다음 페이지 버튼을 확인하지 못해 전체 탐색을 마치지 못했습니다."
     };
 
-    async function runAutoLoop(category, reviewedList = reviewedReviews) {
+    async function runAutoLoop(category, reviewedList = reviewedReviews, session = null) {
         if (!reviewedList?.size) {
             alert(statusMessages.REVIEWED_LIST_REQUIRED);
             return;
@@ -2665,6 +2671,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         isAutoLoopRunning = true;
         preparingReply = true;
         const processedReviewNos = new Set();
+        if (session) session.lastSearch = null;
         const reviewedTotal = reviewedList ? [...reviewedList.values()].filter(item => item.category === category).length : 0;
         let totalSuccess = 0;
         let recheckedAfterSearch = false;
@@ -2682,10 +2689,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             let startInfo = findReviewTableInfo();
             const searchDoc = startInfo.doc;
             runBtn.innerText = "⏳ 답글 미등록 검색 중";
-            const usedUnansweredFilter = await prepareUnansweredReviewSearch(searchDoc);
-            if (!usedUnansweredFilter && startInfo.rows.length && findSearchButton(searchDoc)) {
-                await refreshReviewList(searchDoc);
-            }
+            let { filtered: usedUnansweredFilter } = await refreshBatchReviewSearch(searchDoc);
             startInfo = findReviewTableInfo();
             if (!isAutoLoopRunning) return;
             const startPager = startInfo.rows.length ? getReviewPager(startInfo) : null;
@@ -2708,16 +2712,27 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     return;
                 }
 
-                if (reviewedList && processedReviewNos.size === reviewedTotal &&
+                if (result.status === "REGISTERED") {
+                    runBtn.innerText = `⏳ ${result.count}건 등록 확인 · 미답변 목록 다시 조회 중`;
+                    const nextSearch = await refreshBatchReviewSearch(searchDoc);
+                    if (!nextSearch.refreshed) {
+                        alert(`이번 실행에서 ${totalSuccess}건의 답글 등록을 확인했습니다.\n목록을 다시 조회하지 못해 다음 배치를 중단했습니다.`);
+                        return;
+                    }
+                    usedUnansweredFilter = nextSearch.filtered;
+                    if (session) session.lastSearch = nextSearch;
+                    recheckedAfterSearch = true;
+                    retriedPreparation = false;
+                    if (!isAutoLoopRunning) return;
+                }
+
+                if (processedReviewNos.size === reviewedTotal &&
                     (result.status === "REGISTERED" || result.status === "EMPTY" || result.status === "PAGER_UNCONFIRMED")) {
-                    alert(`등록 대상 ${reviewedTotal}건 확인 완료\n이번 실행 등록 확인 ${totalSuccess}건 · 기존 등록 ${reviewedTotal - totalSuccess}건`);
+                    if (!session) alert(`등록 대상 ${reviewedTotal}건 확인 완료\n이번 실행 등록 확인 ${totalSuccess}건 · 기존 등록 ${reviewedTotal - totalSuccess}건`);
                     return "COMPLETE";
                 }
                 if (result.status === "REGISTERED") {
-                    recheckedAfterSearch = false;
-                    retriedPreparation = false;
-                    runBtn.innerText = `⏹ 자동실행 중지 (누적 ${totalSuccess}건)`;
-                    await sleep(1800);
+                    runBtn.innerText = `⏹ 현재 미답변에서 다음 배치 찾는 중 (누적 ${totalSuccess}건)`;
                     continue;
                 }
 
@@ -2733,16 +2748,20 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 if (!retriedPreparation && (duplicateWarning || canRetryPreparation)) {
                     retriedPreparation = true;
                     runBtn.innerText = `⏳ 목록을 다시 조회해 다음 배치 준비 중 (등록 확인 ${totalSuccess}건)`;
-                    if (await refreshReviewList(result.reviewInfo?.doc || startInfo.doc || document)) continue;
+                    const nextSearch = await refreshBatchReviewSearch(result.reviewInfo?.doc || searchDoc);
+                    if (nextSearch.refreshed) {
+                        usedUnansweredFilter = nextSearch.filtered;
+                        continue;
+                    }
                 }
 
                 if (result.status === "EMPTY" || result.status === "PAGER_UNCONFIRMED") {
                     if (totalSuccess > 0 && !recheckedAfterSearch) {
                         recheckedAfterSearch = true;
                         runBtn.innerText = `⏳ 남은 미답변 리뷰 최종 확인 중... (누적 ${totalSuccess}건)`;
-                        const refreshed = await refreshReviewList(result.reviewInfo?.doc || document);
-                        if (refreshed) {
-                            await sleep(1500);
+                        const nextSearch = await refreshBatchReviewSearch(result.reviewInfo?.doc || searchDoc);
+                        if (nextSearch.refreshed) {
+                            usedUnansweredFilter = nextSearch.filtered;
                             continue;
                         }
                     }
@@ -2761,7 +2780,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                         const scopeHint = notSeen ? (usedUnansweredFilter ?
                             "\n미등록 검색에 없는 건에는 이미 등록된 리뷰나 현재 날짜·상품 조건 밖의 리뷰가 포함될 수 있습니다." :
                             "\n검색 기간과 상품 필터를 확인해 주세요. 미등록 필터를 찾지 못해 화면에서 답글 상태를 다시 확인했습니다.") : "";
-                        alert(`검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건\n마지막 탐색 ${result.checkedPages}페이지 · 검색 결과 ${result.checkedReviews}건\n미확인 ${remaining}건 중 이번 검색에서 확인되지 않은 리뷰 ${notSeen}건 · 검색에 있었지만 처리하지 못한 리뷰 ${pendingInSearch}건${reasons ? "\n처리하지 못한 사유 — " + reasons : ""}${pagerReason}${scopeHint}`);
+                        const summary = `검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건\n마지막 탐색 ${result.checkedPages}페이지 · 검색 결과 ${result.checkedReviews}건\n미확인 ${remaining}건 중 이번 검색에서 확인되지 않은 리뷰 ${notSeen}건 · 검색에 있었지만 처리하지 못한 리뷰 ${pendingInSearch}건${reasons ? "\n처리하지 못한 사유 — " + reasons : ""}${pagerReason}${scopeHint}`;
+                        if (session && (remaining > 0 || pagerReason)) alert(summary);
+                        else if (!session) alert(summary);
                         return "COMPLETE";
                     } else if (result.status === "PAGER_UNCONFIRMED") {
                         alert(`⚠️ ${statusMessages.PAGER_UNCONFIRMED}\n마지막 탐색에서 ${result.checkedPages}페이지, ${result.checkedReviews}건 확인\n누적 등록 확인 ${totalSuccess}건`);
@@ -2780,6 +2801,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         } catch (error) {
             alert(`⚠️ 자동 실행 중 오류가 발생했습니다 (누적 ${totalSuccess}건 완료): ${error.message}`);
         } finally {
+            if (session) {
+                session.registered += totalSuccess;
+                for (const number of processedReviewNos) session.completed.add(number);
+            }
             isAutoLoopRunning = false;
             preparingReply = false;
             panel.style.border = "2px solid #00b050";
@@ -2791,20 +2816,19 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
     }
 
-    async function startAutomaticReplySearch(category) {
+    async function readLatestUnansweredCandidates(category, priorSearch = null) {
         preparingReply = true;
         catSelect.disabled = true;
         modeSelect.disabled = true;
         analyzeBtn.disabled = true;
-        runBtn.innerText = "⏳ 현재 미등록 리뷰에서 칭찬 선별 중";
-        let report;
+        runBtn.innerText = "⏳ 현재 미등록 리뷰 다시 읽는 중";
         try {
             const doc = findReviewTableInfo().doc;
-            const usedUnansweredFilter = await prepareUnansweredReviewSearch(doc);
-            report = { ...await collectCurrentReviews(category), usedUnansweredFilter };
+            const usedUnansweredFilter = priorSearch?.refreshed ? priorSearch.filtered : await prepareUnansweredReviewSearch(doc);
+            return { ...await collectCurrentReviews(category), usedUnansweredFilter };
         } catch (error) {
             alert(`현재 미등록 리뷰를 읽지 못해 중단했습니다. ${error.message}`);
-            return;
+            return null;
         } finally {
             preparingReply = false;
             catSelect.disabled = false;
@@ -2812,28 +2836,46 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             analyzeBtn.disabled = false;
             runBtn.innerText = getIdleRunBtnText();
         }
+    }
 
-        const automatic = new Map();
-        const pending = new Map();
-        for (const [number, row] of report.candidates) {
-            if (row.automatic) {
-                automatic.set(number, row);
+    async function startAutomaticReplySearch(category) {
+        const session = { registered: 0, completed: new Set(), lastSearch: null };
+        const attempted = new Set();
+
+        while (true) {
+            const report = await readLatestUnansweredCandidates(category, session.lastSearch);
+            session.lastSearch = null;
+            if (!report) return;
+            const automatic = new Map();
+            const pending = new Map();
+            for (const [number, row] of report.candidates) {
+                if (attempted.has(number) || session.completed.has(number)) continue;
+                if (row.automatic) {
+                    automatic.set(number, row);
+                    continue;
+                }
+                const approved = reviewedReviews?.get(number);
+                if (approved?.category === category && approved.score === row.score &&
+                    (approved.text === row.text || (approved.fingerprint && approved.fingerprint === await getReviewedFingerprint(row.text)))) {
+                    automatic.set(number, approved);
+                } else {
+                    pending.set(number, row);
+                }
+            }
+
+            if (automatic.size) {
+                for (const number of automatic.keys()) attempted.add(number);
+                if (await runAutoLoop(category, automatic, session) !== "COMPLETE") return;
                 continue;
             }
-            const approved = reviewedReviews?.get(number);
-            if (approved?.category === category && approved.score === row.score &&
-                (approved.text === row.text || (approved.fingerprint && approved.fingerprint === await getReviewedFingerprint(row.text)))) {
-                automatic.set(number, approved);
-            } else {
-                pending.set(number, row);
-            }
-        }
 
-        if (automatic.size && await runAutoLoop(category, automatic) !== "COMPLETE") return;
-        if (pending.size) {
-            await reviewCurrentSearch(category, { ...report, candidates: pending });
-        } else if (!automatic.size) {
-            alert(`[${getCategoryLabel(category)}] ${report.checked}건을 확인했습니다. 이 범위에 등록하거나 직접 검토할 후보가 없습니다.${report.complete ? "" : "\n검색 결과 전체를 확인하지 못했습니다."}`);
+            const batchSummary = `이번 실행 등록 확인 ${session.registered}건 · 새로 조회한 미답변 중 검토 필요 ${pending.size}건`;
+            if (pending.size) {
+                await reviewCurrentSearch(category, { ...report, candidates: pending, batchSummary });
+            } else {
+                alert(`[${getCategoryLabel(category)}] ${batchSummary}\n${report.pages}페이지 ${report.checked}건을 다시 확인했습니다.${report.complete ? "" : "\n검색 결과 전체를 확인하지 못했습니다."}`);
+            }
+            return;
         }
     }
 
