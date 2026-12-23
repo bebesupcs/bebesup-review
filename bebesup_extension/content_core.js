@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.30 (등록 후 답글 상태 재확인)
+                v2.8.31 (등록 완료 상태 인식)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -128,6 +128,15 @@
     // 1순위: ag-Grid DOM & API
     // 2순위: 스마트스토어 리뷰 전용 HTML Table (상단 검색창 표와 엄격 분리)
     // ========================================================
+    function getRenderedGridColumns(grid) {
+        const columns = new Map();
+        for (const header of grid.querySelectorAll(".ag-header-cell[col-id], [role='columnheader'][col-id]")) {
+            const label = (header.querySelector(".ag-header-cell-text")?.textContent || header.innerText || "").replace(/\s+/g, "");
+            columns.set(label, header.getAttribute("col-id"));
+        }
+        return columns;
+    }
+
     function findReviewTableInfo() {
         const docs = [document];
         try {
@@ -143,11 +152,7 @@
         for (const doc of docs) {
             // 1. ag-grid 탐색
             for (const grid of doc.querySelectorAll(".ag-root-wrapper")) {
-                const columns = new Map();
-                for (const header of grid.querySelectorAll(".ag-header-cell[col-id], [role='columnheader'][col-id]")) {
-                    const label = (header.querySelector(".ag-header-cell-text")?.textContent || header.innerText || "").replace(/\s+/g, "");
-                    columns.set(label, header.getAttribute("col-id"));
-                }
+                const columns = getRenderedGridColumns(grid);
                 if (!["상품명", "리뷰글번호", "답글여부"].every(label => columns.has(label)) ||
                     !["리뷰내용", "리뷰상세내용"].some(label => columns.has(label)) ||
                     !["구매자평점", "평점", "별점"].some(label => columns.has(label))) continue;
@@ -286,6 +291,54 @@
         return { api, byNumber };
     }
 
+    function parseReplyState(value) {
+        if (value === true) return "registered";
+        if (value === false) return "unanswered";
+        if (typeof value !== "string") return null;
+        const text = value.replace(/\s+/gu, "").normalize("NFC");
+        if (/^(?:N|(?:(?:판매자)?(?:답글|답변|댓글))?(?:미등록|미작성|미답변|미답글|없음))$/iu.test(text)) return "unanswered";
+        if (/^(?:Y|(?:(?:판매자)?(?:답글|답변|댓글))?(?:등록|등록완료|등록됨|작성완료|작성됨)|답글완료|답변완료|등록된답글)$/iu.test(text)) return "registered";
+        // 등록 표시 뒤에 날짜가 함께 나오는 셀도 같은 상태로 읽는다.
+        if (/^(?:Y|(?:(?:판매자)?(?:답글|답변|댓글))?(?:등록완료|등록됨|작성완료|작성됨)|답글완료|답변완료)(?:\(?20\d\d[.\/-]\d{1,2}[.\/-]\d{1,2}\.?)(?:\d{1,2}:\d{2}(?::\d{2})?)?\)?$/iu.test(text)) return "registered";
+        return null;
+    }
+
+    function readReplyState(cell, gridValue, raw, row) {
+        const known = new Set();
+        const record = value => {
+            const state = parseReplyState(value);
+            if (state) known.add(state);
+        };
+        record(cell?.innerText);
+        record(cell?.textContent);
+        record(gridValue);
+        for (const target of [cell, ...(cell?.querySelectorAll("[aria-label], [title], [data-status]") || [])]) {
+            if (!target) continue;
+            record(target.getAttribute("aria-label"));
+            record(target.getAttribute("title"));
+            record(target.getAttribute("data-status"));
+        }
+        const actionLabel = action => (action.getAttribute("aria-label") || action.getAttribute("title") ||
+            action.innerText || action.textContent || "").replace(/\s+/gu, "");
+        if ([...(row?.querySelectorAll("button, a, [role='button']") || [])].some(action =>
+            /^(?:판매자)?(?:답글|답변|댓글)(?:보기|수정|삭제)$/u.test(actionLabel(action)))) {
+            known.add("registered");
+        }
+        if (cell) {
+            const actions = [...cell.querySelectorAll("button, a, [role='button']")].map(actionLabel);
+            if (actions.includes("수정") && actions.includes("삭제")) known.add("registered");
+        }
+        for (const item of [raw, raw?.review, raw?.productOrderReview]) {
+            if (!item) continue;
+            for (const key of ["replyYn", "sellerReplyYn", "replyStatus", "sellerReplyStatus"]) record(item[key]);
+            if (item.answered === true || item.isAnswered === true || item.hasReply === true ||
+                (typeof item.replyRegistrationDate === "string" && /^20\d\d[-./]\d{1,2}[-./]\d{1,2}/u.test(item.replyRegistrationDate))) {
+                known.add("registered");
+            }
+        }
+        return known.size === 1 ? known.values().next().value : null;
+    }
+
     function extractRenderedGridReview(grid, row) {
         const cells = new Map();
         for (const part of grid.partsByRow.get(row)) {
@@ -303,15 +356,18 @@
         const scoreCell = cell("구매자평점", "평점", "별점");
         const node = grid.rawGrid?.byNumber.get(reviewNo);
         const api = node ? grid.rawGrid.api : null;
-        const fromGrid = (...labels) => {
+        const gridValue = (...labels) => {
             const column = labels.map(label => grid.columns.get(label)).find(Boolean);
-            if (!column || !api) return "";
+            if (!column || !api) return null;
             try {
-                const value = api.getValue(column, node);
-                return typeof value === "string" ? value.trim() : "";
+                return api.getValue(column, node);
             } catch (error) {
-                return "";
+                return null;
             }
+        };
+        const fromGrid = (...labels) => {
+            const value = gridValue(...labels);
+            return typeof value === "string" ? value.trim() : "";
         };
 
         const reviewControl = contentCell?.querySelector("button, a, [role='button']");
@@ -335,7 +391,7 @@
             .sort((a, b) => b.length - a.length)[0];
         const reviewText = rawReviewText || detailText || displayedReviewText;
         const hasFullReviewText = Boolean(rawReviewText || detailText);
-        const replyStatus = (read(cell("답글여부")) || fromGrid("답글여부")).replace(/\s+/g, "");
+        const replyStatus = readReplyState(cell("답글여부"), gridValue("답글여부"), raw, row);
         const displayStatus = read(cell("전시상태")) || fromGrid("전시상태");
         return {
             reviewNo: /^\d+$/.test(reviewNo) ? reviewNo : "",
@@ -346,9 +402,9 @@
             date: read(cell("리뷰등록일")),
             optionInfo: extractOptionInfo(raw, null, null, -1) ||
                 read(cell("옵션", "옵션명")) || fromGrid("옵션", "옵션명"),
-            isAnswered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
-            isReplyRegistered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
-            replyStatusKnown: /^(?:N|Y|(?:답글)?미등록|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus)
+            isAnswered: replyStatus === "registered",
+            isReplyRegistered: replyStatus === "registered",
+            replyStatusKnown: replyStatus !== null
         };
     }
 
@@ -1229,30 +1285,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const reviewText = extractReviewContent(rawItem, tr, null, contentColIdx);
         const score = extractReviewScore(rawItem, tr, null, scoreColIdx);
 
-        // 6. 이미 답글완료 여부(isAnswered) 판별
-        const replyStatus = (tds[replyColIdx]?.innerText || "").replace(/\s+/g, "");
-        const replyStatusKnown = /^(?:N|Y|(?:답글)?미등록|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus);
-        let isAnswered = false;
-        if (rawItem) {
-            if (rawItem.answered === true || rawItem.isAnswered === true || rawItem.hasReply === true || rawItem.replyRegistrationDate) {
-                isAnswered = true;
-            }
-        }
-        if (!isAnswered) {
-            const hasAnsweredBtn = Array.from(tr.querySelectorAll("button, a")).some(btn => {
-                const bTxt = (btn.innerText || btn.textContent || "").trim();
-                return bTxt.includes("답글보기") || bTxt.includes("답글수정") || bTxt.includes("답변보기");
-            });
-            if (hasAnsweredBtn) isAnswered = true;
-        }
-        if (!isAnswered && replyStatusKnown) {
-            if (/^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus)) {
-                isAnswered = true;
-            }
-        }
-        if (!isAnswered) {
-            isAnswered = rowText.includes("답글보기") || rowText.includes("답글수정") || rowText.includes("답글완료") || rowText.includes("등록완료") || rowText.includes("답변완료");
-        }
+        const replyStatus = readReplyState(tds[replyColIdx], null, rawItem, tr);
 
         return {
             reviewNo,
@@ -1262,9 +1295,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             score,
             isHidden: /블라인드|비노출/.test(tds[displayColIdx]?.textContent || ""),
             isNormalDisplay: (tds[displayColIdx]?.textContent || "").trim() === "정상",
-            isAnswered,
-            replyStatusKnown,
-            isReplyRegistered: replyStatusKnown && !/^(?:N|(?:답글)?미등록)$/i.test(replyStatus),
+            isAnswered: replyStatus === "registered",
+            replyStatusKnown: replyStatus !== null,
+            isReplyRegistered: replyStatus === "registered",
             hasFullReviewText: Boolean(rawItem && reviewText && [
                 rawItem, rawItem.review, rawItem.productOrderReview
             ].some(item => item && [
@@ -2133,7 +2166,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (submitResult.status !== "SUBMITTED") return { ...submitResult, reviewInfo };
 
         runBtn.innerText = `⏳ 답글 등록 여부 확인 중 (${selectedCount}건)`;
-        const verification = await confirmRegisteredReviews(selectedReviewNumbers, reviewInfo.doc, initialPage, options.shouldStop);
+        const verification = await confirmRegisteredReviews(selectedReviewNumbers, reviewInfo, initialPage, options.shouldStop);
         for (const num of verification.confirmed) processedReviewNos?.add(num);
         const count = verification.confirmed.size;
         const status = verification.restoreFailed || count !== selectedCount ? "REGISTRATION_UNCONFIRMED" : "REGISTERED";
@@ -2179,7 +2212,61 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         return filters.size === 1 ? filters.values().next().value : null;
     }
 
-    async function confirmRegisteredReviews(selectedReviewNumbers, targetDoc, initialPage, shouldStop) {
+    async function readAnswerColumn(gridInfo, read, shouldStop) {
+        const { table, doc } = gridInfo;
+        const viewport = [...table.querySelectorAll(".ag-body-horizontal-scroll-viewport, .ag-center-cols-viewport, .ag-body-viewport")]
+            .find(element => element.scrollWidth - element.clientWidth > 1);
+        if (!viewport) return;
+        const original = viewport.scrollLeft;
+        const end = viewport.scrollWidth - viewport.clientWidth;
+        const step = Math.max(1, Math.floor(viewport.clientWidth * 0.75), Math.ceil(end / 12));
+        const render = () => new Promise(resolve => doc.defaultView.requestAnimationFrame(
+            () => doc.defaultView.requestAnimationFrame(resolve)));
+        let readColumn = false;
+
+        try {
+            for (let position = 0; !shouldStop?.() && table.isConnected && viewport.isConnected; position = Math.min(position + step, end)) {
+                viewport.scrollLeft = position;
+                await render();
+                const columns = getRenderedGridColumns(table);
+                if (columns.has("리뷰글번호") && columns.has("답글여부")) {
+                    const rows = [...getRenderedGridRows(table).keys()];
+                    if (rows.length) {
+                        await read({ ...gridInfo, columns, rows });
+                        readColumn = true;
+                    }
+                }
+                if (readColumn || position === end) break;
+            }
+        } finally {
+            if (viewport.isConnected) {
+                viewport.scrollLeft = original;
+                await render();
+            }
+        }
+    }
+
+    function findRegistrationTable(previous) {
+        const info = findReviewTableInfo();
+        if (info.rows.length && info.doc === previous.doc) return info;
+        if (previous.type !== "AG_GRID") return info;
+        const { doc } = previous;
+        // 가로 이동으로 일부 헤더가 가상화되면 등록 확인에 필요한 열로 그리드를 찾는다.
+        const visibleReviews = [...doc.querySelectorAll(".ag-root-wrapper")].filter(table => {
+            const columns = getRenderedGridColumns(table);
+            return isVisible(table) && columns.has("리뷰글번호") && columns.has("답글여부");
+        });
+        const table = previous.table?.isConnected ? previous.table : visibleReviews.length === 1 ? visibleReviews[0] : null;
+        if (!table) return info;
+        return {
+            ...previous, table, columns: getRenderedGridColumns(table),
+            rows: [...getRenderedGridRows(table).keys()]
+        };
+    }
+
+    async function confirmRegisteredReviews(selectedReviewNumbers, submittedPage, initialPage, shouldStop) {
+        const targetDoc = submittedPage.doc;
+        let previous = submittedPage;
         const confirmed = new Set();
         const found = new Set();
         const unanswered = new Set();
@@ -2201,7 +2288,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         const readVisiblePage = async () => {
             try {
-                await scan(findReviewTableInfo());
+                const info = findRegistrationTable(previous);
+                if (info.doc !== targetDoc || !info.rows.length) return;
+                previous = info;
+                await scan(info);
+                if (info.type === "AG_GRID" && !done() && (unknownStatus.size > 0 || !info.columns.has("답글여부"))) {
+                    await readAnswerColumn(info, scan, shouldStop);
+                }
             } catch (error) {
                 console.warn("[베베숲 AI] 현재 페이지의 답글 상태 읽기 실패", error);
             }
@@ -2211,12 +2304,16 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (!await refreshReviewList(targetDoc)) return;
             const visited = new Set();
             for (let i = 0; i < Math.min(Math.max(initialPage + 2, 3), 30); i++) {
-                const info = findReviewTableInfo();
+                const info = findRegistrationTable(previous);
                 if (info.doc !== targetDoc || !info.rows.length) return;
+                previous = info;
                 const key = getVisibleReviewPageKey(info);
                 if (!key || visited.has(key)) return;
                 visited.add(key);
                 await scan(info);
+                if (info.type === "AG_GRID" && !done() && (unknownStatus.size > 0 || !info.columns.has("답글여부"))) {
+                    await readAnswerColumn(info, scan, shouldStop);
+                }
                 if (done() || shouldStop?.()) return;
                 const pager = getReviewPager(info);
                 if (!pager?.next || !await advanceReviewPage(info, pager)) return;
@@ -2279,7 +2376,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (!options.autoSubmit) {
                 runBtn.innerText = "⏳ 다음 페이지에서 답글 후보 찾는 중...";
             }
-            if (!await advanceReviewPage(result.reviewInfo, pager)) return { status: "PAGE_CHANGE_FAILED" };
+            if (!await advanceReviewPage(result.reviewInfo, pager)) return { status: "PAGE_CHANGE_FAILED", ...summary };
         }
     }
 
@@ -2287,6 +2384,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     const statusMessages = {
         WAIT: noReviewsMessage,
+        ALREADY_ANSWERED_WARN: "스마트스토어에서 이미 작성된 답글이 있다고 알려왔습니다. 목록을 조회한 뒤 답글 여부를 확인해 주세요.",
         REVIEWED_LIST_REQUIRED: "자동 등록하려면 검수 목록을 먼저 불러오세요.",
         PAGE_REPEAT: "같은 리뷰 페이지가 다시 표시되어 탐색을 중단했습니다.",
         PAGE_CHANGE_FAILED: "다음 페이지의 리뷰가 표시되는지 확인하지 못했습니다.",
@@ -2311,6 +2409,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const reviewedTotal = reviewedList ? [...reviewedList.values()].filter(item => item.category === category).length : 0;
         let totalSuccess = 0;
         let recheckedAfterSearch = false;
+        let retriedPreparation = false;
+        const retryablePreparationStatuses = new Set(["WAIT", "PAGE_REPEAT", "PAGE_CHANGE_FAILED", "SELECTION_FAILED", "NO_BUTTON"]);
 
         panel.style.border = "2px solid #d32f2f";
         runBtn.style.background = "#d32f2f";
@@ -2354,6 +2454,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 }
                 if (result.status === "REGISTERED") {
                     recheckedAfterSearch = false;
+                    retriedPreparation = false;
                     runBtn.innerText = `⏹ 자동실행 중지 (누적 ${totalSuccess}건)`;
                     await sleep(1800);
                     continue;
@@ -2366,11 +2467,12 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     return;
                 }
 
-                if (result.status === "ALREADY_ANSWERED_WARN") {
-                    runBtn.innerText = `⏳ 이미 작성된 건 감지, 목록 갱신 중... (누적 ${totalSuccess}건)`;
-                    await refreshReviewList(result.reviewInfo?.doc || document);
-                    await sleep(1500);
-                    continue;
+                const duplicateWarning = result.status === "ALREADY_ANSWERED_WARN";
+                const canRetryPreparation = totalSuccess > 0 && retryablePreparationStatuses.has(result.status);
+                if (!retriedPreparation && (duplicateWarning || canRetryPreparation)) {
+                    retriedPreparation = true;
+                    runBtn.innerText = `⏳ 목록을 다시 조회해 다음 배치 준비 중 (등록 확인 ${totalSuccess}건)`;
+                    if (await refreshReviewList(result.reviewInfo?.doc || startInfo.doc || document)) continue;
                 }
 
                 if (result.status === "EMPTY" || result.status === "PAGER_UNCONFIRMED") {
@@ -2397,7 +2499,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     return;
                 }
 
-                alert(`⚠️ 자동 실행이 안전 중단되었습니다. (누적 ${totalSuccess}건 완료)\n\n사유: ${statusMessages[result.status] || result.status}`);
+                const retryNote = retriedPreparation ? "\n목록 재조회 후에도 다음 배치를 시작하지 못했습니다." : "";
+                alert(`⚠️ 자동 실행을 중단했습니다. (누적 등록 확인 ${totalSuccess}건)\n\n사유: ${statusMessages[result.status] || result.status}${retryNote}`);
                 return;
             }
         } catch (error) {
