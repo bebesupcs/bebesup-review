@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.34 (현재 검색 리뷰 검수)
+                v2.8.35 (미등록 우선 검색)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -2216,43 +2216,77 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
     }
 
-    function findUnansweredReviewFilter(doc) {
-        const fields = [...doc.querySelectorAll("th, label, legend, [role='radiogroup'], [aria-label]")].filter(field =>
+    function findReviewReplyFilter(doc) {
+        const isLabel = label => /^(?:판매자)?(?:답글|답변)(?:등록)?(?:여부|상태)$/u.test(
+            (label || "").replace(/\s+/gu, ""));
+        const fields = [...doc.querySelectorAll("th, dt, label, legend, [role='radiogroup'], select[aria-label], [aria-label]")].filter(field =>
             !field.closest("#bebesup-helper-panel, .ag-header, .ag-row, [role='dialog']") &&
-            /^(?:판매자)?(?:답글|답변)(?:등록)?여부$/u.test(
-                (field.getAttribute("aria-label") || field.textContent || "").replace(/\s+/g, "")));
+            isLabel(field.getAttribute("aria-label") || field.textContent));
         const filters = new Map();
         const labelOf = control => (control.getAttribute("aria-label") ||
             [...(control.labels || [])].map(label => label.textContent).join(" ") ||
-            control.textContent || control.value || "").replace(/\s+/g, "");
+            control.textContent || control.value || "").replace(/\s+/gu, "");
         const isUnanswered = label => /^(?:(?:판매자)?(?:답글|답변))?(?:미등록|미작성|미답변|미답글|없음|N)$/iu.test(label);
         const isAll = label => /^전체(?:보기)?$/u.test(label);
+        const stateOf = option => option && (isUnanswered(labelOf(option)) ? "unanswered" : isAll(labelOf(option)) ? "all" : "other");
         for (const field of fields) {
-            const group = field.matches("th") ? field.nextElementSibling :
-                field.matches("[role='radiogroup'], select") ? field : field.closest("fieldset") || field.parentElement;
+            const group = field.matches("th, dt") ? field.nextElementSibling :
+                field.matches("[role='radiogroup'], select") ? field :
+                    field.control?.matches("select") ? field.control : field.closest("fieldset") || field.parentElement;
             if (!group) continue;
             const selects = group.matches("select") ? [group] : [...group.querySelectorAll("select")];
             for (const select of selects) {
                 if (select.disabled || !isVisible(select)) continue;
-                const current = select.selectedOptions[0];
-                const all = [...select.options].filter(option => !option.disabled && isAll(labelOf(option)));
-                if (!current || !isUnanswered(labelOf(current)) || all.length !== 1) continue;
-                const set = option => {
-                    select.value = option.value;
-                    select.dispatchEvent(new (doc.defaultView.Event)("change", { bubbles: true }));
-                };
-                filters.set(select, { showAll: () => set(all[0]), restore: () => set(current) });
+                const choices = [...select.options].filter(option => !option.disabled);
+                const all = choices.filter(option => isAll(labelOf(option)));
+                const unanswered = choices.filter(option => isUnanswered(labelOf(option)));
+                if (all.length !== 1 || unanswered.length !== 1 || !select.selectedOptions[0]) continue;
+                filters.set(select, {
+                    state: () => stateOf(select.selectedOptions[0]),
+                    select: state => {
+                        const option = state === "all" ? all[0] : unanswered[0];
+                        select.value = option.value;
+                        select.dispatchEvent(new (doc.defaultView.Event)("change", { bubbles: true }));
+                    }
+                });
             }
-            const controls = [...group.querySelectorAll("input[type='radio'], [role='radio']")];
-            const selected = controls.filter(control => control.checked || control.getAttribute("aria-checked") === "true");
-            const all = controls.filter(control => !control.disabled && control.getAttribute("aria-disabled") !== "true" && isAll(labelOf(control)));
-            if (selected.length !== 1 || !isUnanswered(labelOf(selected[0])) || all.length !== 1) continue;
-            const current = selected[0];
-            const sameGroup = current.matches("input") ?
-                current.name && all[0].matches("input") && current.name === all[0].name : all[0].matches("[role='radio']");
-            if (sameGroup) filters.set(current, { showAll: () => all[0].click(), restore: () => current.click() });
+
+            const radios = [...group.querySelectorAll("input[type='radio'], [role='radio']")]
+                .filter(control => control.matches("input") || !control.querySelector("input[type='radio']"));
+            const getSelected = () => radios.find(control => control.checked || control.getAttribute("aria-checked") === "true");
+            const enabled = radios.filter(control => !control.disabled && control.getAttribute("aria-disabled") !== "true");
+            const all = enabled.filter(control => isAll(labelOf(control)));
+            const unanswered = enabled.filter(control => isUnanswered(labelOf(control)));
+            if (all.length !== 1 || unanswered.length !== 1 || !getSelected()) continue;
+            const native = all[0].matches("input");
+            const sameGroup = native ? all[0].name && radios.every(item => item.matches("input") && item.name === all[0].name) :
+                radios.every(item => item.matches("[role='radio']") && item.closest("[role='radiogroup']") === all[0].closest("[role='radiogroup']")) &&
+                    Boolean(all[0].closest("[role='radiogroup']"));
+            if (!sameGroup) continue;
+            filters.set(all[0], {
+                state: () => stateOf(getSelected()),
+                select: state => (state === "all" ? all[0] : unanswered[0]).click()
+            });
         }
         return filters.size === 1 ? filters.values().next().value : null;
+    }
+
+    async function selectReviewReplyFilter(doc, state) {
+        const filter = findReviewReplyFilter(doc);
+        if (!filter) return false;
+        if (filter.state() === state) return true;
+        filter.select(state);
+        for (let attempt = 0; attempt < 4; attempt++) {
+            if (findReviewReplyFilter(doc)?.state() === state) return true;
+            await sleep(150);
+        }
+        return false;
+    }
+
+    async function prepareUnansweredReviewSearch(doc) {
+        if (!findSearchButton(doc)) return false;
+        if (!await selectReviewReplyFilter(doc, "unanswered")) return false;
+        return refreshReviewList(doc);
     }
 
     async function readAnswerColumn(gridInfo, read, shouldStop) {
@@ -2370,17 +2404,16 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 await readVisiblePage();
             }
             if (!done() && !shouldStop?.()) {
-                const filter = findUnansweredReviewFilter(targetDoc);
-                if (!filter) {
+                const wasUnanswered = findReviewReplyFilter(targetDoc)?.state() === "unanswered";
+                if (!wasUnanswered) {
                     await scanRefreshedPages();
                 } else if (findSearchButton(targetDoc)) {
                     try {
-                        filter.showAll();
-                        await scanRefreshedPages();
+                        if (await selectReviewReplyFilter(targetDoc, "all")) await scanRefreshedPages();
                     } finally {
                         try {
-                            filter.restore();
-                            restoreFailed = !await refreshReviewList(targetDoc);
+                            const restored = await selectReviewReplyFilter(targetDoc, "unanswered");
+                            restoreFailed = !restored || !await refreshReviewList(targetDoc);
                         } catch (error) {
                             restoreFailed = true;
                             console.warn("[베베숲 AI] 기존 답글 검색 조건 복원 실패", error);
@@ -2481,7 +2514,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             box.style.cssText = "width:min(840px,94vw);max-height:88vh;background:white;border-radius:12px;padding:20px;display:grid;gap:12px;color:#17212b;font:14px/1.5 sans-serif;";
             add(box, "h2", `현재 검색 리뷰 검수 · ${getCategoryLabel(category)}`);
             const recommended = [...report.candidates.values()].filter(row => row.recommended).length;
-            add(box, "p", `${report.pages}페이지 ${report.checked}건 조회 · 추천 ${recommended}건 · 직접 검토 ${report.candidates.size - recommended}건`);
+            const scope = report.usedUnansweredFilter ? "답글 미등록 검색" : "현재 검색에서 미답변만 선별";
+            add(box, "p", `${scope} · ${report.pages}페이지 ${report.checked}건 확인 · 추천 ${recommended}건 · 직접 검토 ${report.candidates.size - recommended}건`);
             if (!report.complete) add(box, "p", "페이지를 끝까지 확인하지 못했습니다. 화면에 나온 후보만 승인할 수 있습니다.");
             const controls = add(box, "div");
             controls.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;align-items:center";
@@ -2550,7 +2584,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         runBtn.innerText = "⏳ 현재 검색 리뷰 읽는 중";
         let approved = null;
         try {
-            const report = await collectCurrentReviews(category);
+            const searchDoc = findReviewTableInfo().doc;
+            const usedUnansweredFilter = await prepareUnansweredReviewSearch(searchDoc);
+            const report = { ...await collectCurrentReviews(category), usedUnansweredFilter };
             if (!report.candidates.size) {
                 alert(`[${getCategoryLabel(category)}] ${report.checked}건을 읽었으나, 이 범위에서 검수할 미답변 후보를 찾지 못했습니다.${report.complete ? "" : "\n검색 결과 전체를 확인하지 못했습니다."}`);
                 return;
@@ -2624,11 +2660,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         try {
             let startInfo = findReviewTableInfo();
-            if (startInfo.rows.length && findSearchButton(startInfo.doc)) {
-                runBtn.innerText = "⏳ 등록하기 전에 현재 답글 여부 확인 중";
-                await refreshReviewList(startInfo.doc);
-                startInfo = findReviewTableInfo();
+            const searchDoc = startInfo.doc;
+            runBtn.innerText = "⏳ 답글 미등록 검색 중";
+            const usedUnansweredFilter = await prepareUnansweredReviewSearch(searchDoc);
+            if (!usedUnansweredFilter && startInfo.rows.length && findSearchButton(searchDoc)) {
+                await refreshReviewList(searchDoc);
             }
+            startInfo = findReviewTableInfo();
             if (!isAutoLoopRunning) return;
             const startPager = startInfo.rows.length ? getReviewPager(startInfo) : null;
             if (startPager?.first && !await advanceReviewPage(startInfo, { next: startPager.first })) {
@@ -2700,7 +2738,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                             skipCounts.set(reason, (skipCounts.get(reason) || 0) + 1);
                         }
                         const reasons = [...skipCounts].map(([reason, count]) => `${reviewSkipLabels[reason]} ${count}건`).join(" · ");
-                        const scopeHint = notSeen ? "\n검색 기간, 상품 필터, 답글 여부(전체)를 확인해 주세요." : "";
+                        const scopeHint = notSeen ? (usedUnansweredFilter ?
+                            "\n미등록 검색에 없는 건에는 이미 등록된 리뷰나 현재 날짜·상품 조건 밖의 리뷰가 포함될 수 있습니다." :
+                            "\n검색 기간과 상품 필터를 확인해 주세요. 미등록 필터를 찾지 못해 화면에서 답글 상태를 다시 확인했습니다.") : "";
                         alert(`검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건\n마지막 탐색 ${result.checkedPages}페이지 · 검색 결과 ${result.checkedReviews}건\n미확인 ${remaining}건 중 이번 검색에서 확인되지 않은 리뷰 ${notSeen}건 · 검색에 있었지만 처리하지 못한 리뷰 ${pendingInSearch}건${reasons ? "\n처리하지 못한 사유 — " + reasons : ""}${pagerReason}${scopeHint}`);
                         if (totalSuccess === 0) return "REVIEW_CURRENT";
                     } else if (result.status === "PAGER_UNCONFIRMED") {
