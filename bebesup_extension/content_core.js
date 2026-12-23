@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.25 (검수 목록 자동 실행)
+                v2.8.26 (전체 선별 점검)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -154,7 +154,8 @@
                     const label = (header.querySelector(".ag-header-cell-text")?.textContent || header.innerText || "").replace(/\s+/g, "");
                     columns.set(label, header.getAttribute("col-id"));
                 }
-                if (!["상품명", "리뷰내용", "리뷰글번호", "답글여부"].every(label => columns.has(label)) ||
+                if (!["상품명", "리뷰글번호", "답글여부"].every(label => columns.has(label)) ||
+                    !["리뷰내용", "리뷰상세내용"].some(label => columns.has(label)) ||
                     !["구매자평점", "평점", "별점"].some(label => columns.has(label))) continue;
 
                 const partsByRow = getRenderedGridRows(grid);
@@ -203,6 +204,7 @@
         const isGrid = info.type === "AG_GRID";
         const seen = new Set();
         const globalList = isGrid ? [] : getGlobalReviewList(info.doc);
+        const rawGrid = isGrid ? readGridSnapshot(info.table) : null;
         const tableColumns = isGrid ? null : resolveTableColIndexes(info.table);
         const readRows = () => {
             if (!info.table?.isConnected) throw new Error("리뷰 목록이 바뀌었습니다. 검색 결과가 표시되면 다시 실행해 주세요.");
@@ -211,7 +213,7 @@
             for (const [index, row] of rows.entries()) {
                 const key = isGrid ? row.getAttribute("row-id") || row.getAttribute("row-index") : index;
                 if (seen.has(key)) continue;
-                const data = isGrid ? extractRenderedGridReview({ ...info, partsByRow }, row) :
+                const data = isGrid ? extractRenderedGridReview({ ...info, partsByRow, rawGrid }, row) :
                     extractSmartStoreRowData(row, tableColumns, globalList);
                 seen.add(key);
                 visit(data, row.querySelector("input[type='checkbox']"));
@@ -269,6 +271,26 @@
         return seen.size;
     }
 
+    function getRawReviewNumber(data) {
+        return String(data?.reviewNo ?? data?.reviewId ?? data?.productOrderReviewNo ??
+            data?.review?.reviewNo ?? data?.productOrderReview?.reviewNo ?? "");
+    }
+
+    function readGridSnapshot(table) {
+        const api = getGridApi(table);
+        if (!api) return null;
+        const byNumber = new Map();
+        try {
+            api.forEachNode(node => {
+                const number = getRawReviewNumber(node.data);
+                if (/^\d+$/.test(number)) byNumber.set(number, node);
+            });
+        } catch (error) {
+            console.warn("[베베숲 AI] 리뷰 그리드 원문을 확인하지 못했습니다.", error);
+        }
+        return { api, byNumber };
+    }
+
     function extractRenderedGridReview(grid, row) {
         const cells = new Map();
         for (const part of grid.partsByRow.get(row)) {
@@ -278,21 +300,48 @@
         }
         const cell = (...labels) => cells.get(labels.map(label => grid.columns.get(label)).find(id => id && cells.has(id)));
         const read = element => (element?.innerText || element?.textContent || "").trim();
-        const reviewNo = read(cell("리뷰글번호"));
+        const gridRowId = row.getAttribute("row-id");
+        const rowNode = gridRowId ? grid.rawGrid?.api.getRowNode?.(gridRowId) : null;
+        const reviewNo = read(cell("리뷰글번호")) || getRawReviewNumber(rowNode?.data);
         const productCell = cell("상품명");
-        const contentCell = cell("리뷰내용");
+        const contentCell = cell("리뷰내용", "리뷰상세내용");
         const scoreCell = cell("구매자평점", "평점", "별점");
-        const score = extractReviewScore(null, null, null, -1, null, null, scoreCell);
+        const node = grid.rawGrid?.byNumber.get(reviewNo);
+        const api = node ? grid.rawGrid.api : null;
+        const fromGrid = (...labels) => {
+            const column = labels.map(label => grid.columns.get(label)).find(Boolean);
+            if (!column || !api) return "";
+            try {
+                const value = api.getValue(column, node);
+                return typeof value === "string" ? value.trim() : "";
+            } catch (error) {
+                return "";
+            }
+        };
+
+        const reviewControl = contentCell?.querySelector("button, a, [role='button']");
+        const displayedReviewText = read(reviewControl) || read(contentCell);
+        const fiberData = !node && reviewControl && reviewNo ? findReviewFromReactFiber(reviewControl) : null;
+        const raw = node?.data || (getRawReviewNumber(fiberData) === reviewNo ? fiberData : null);
+        const scoreColumn = ["구매자평점", "평점", "별점"].map(label => grid.columns.get(label)).find(Boolean);
+        const score = extractReviewScore(raw, null, scoreColumn, -1, api, node, scoreCell);
         const productLink = productCell?.querySelector("a");
-        const reviewButton = contentCell?.querySelector("button");
-        const prodName = productLink?.getAttribute("title") || read(productLink) || read(productCell);
-        const displayedReviewText = read(reviewButton) || read(contentCell);
-        const reviewTitle = (reviewButton?.getAttribute("title") || "").trim();
-        const reviewText = reviewTitle || reviewButton?.getAttribute("aria-label") || displayedReviewText;
-        const hasFullReviewText = reviewTitle.length > displayedReviewText.length &&
-            Boolean(displayedReviewText) && reviewTitle.startsWith(displayedReviewText.replace(/(?:\.{3,}|…+)$/u, "").trimEnd());
-        const replyStatus = read(cell("답글여부")).replace(/\s+/g, "");
-        const displayStatus = read(cell("전시상태"));
+        const prodName = extractProductName(raw, null, null, -1, null, null) ||
+            fromGrid("상품명") || productLink?.getAttribute("title") || read(productLink) || read(productCell);
+
+        const contentColumn = ["리뷰내용", "리뷰상세내용"].map(label => grid.columns.get(label)).find(Boolean);
+        const rawReviewText = extractReviewContent(raw, null, contentColumn, -1, api, node);
+        const renderedPrefix = normalizeReviewedText(displayedReviewText).replace(/(?:\.{3,}|…+)$/u, "").trimEnd();
+        const detailText = [reviewControl, contentCell].flatMap(element =>
+            ["data-content", "data-original-title", "data-text", "title"].map(attr => element?.getAttribute(attr)?.trim())
+        ).filter(value => value && renderedPrefix &&
+            normalizeReviewedText(value).startsWith(renderedPrefix) &&
+            normalizeReviewedText(value) !== normalizeReviewedText(displayedReviewText))
+            .sort((a, b) => b.length - a.length)[0];
+        const reviewText = rawReviewText || detailText || displayedReviewText;
+        const hasFullReviewText = Boolean(rawReviewText || detailText);
+        const replyStatus = (read(cell("답글여부")) || fromGrid("답글여부")).replace(/\s+/g, "");
+        const displayStatus = read(cell("전시상태")) || fromGrid("전시상태");
         return {
             reviewNo: /^\d+$/.test(reviewNo) ? reviewNo : "",
             score, prodName, reviewText, hasFullReviewText,
@@ -300,7 +349,8 @@
             isNormalDisplay: displayStatus === "정상",
             author: read(cell("등록자")),
             date: read(cell("리뷰등록일")),
-            optionInfo: read(cell("옵션", "옵션명")),
+            optionInfo: extractOptionInfo(raw, null, null, -1) ||
+                read(cell("옵션", "옵션명")) || fromGrid("옵션", "옵션명"),
             isAnswered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
             isReplyRegistered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
             replyStatusKnown: /^(?:N|Y|(?:답글)?미등록|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus)
@@ -308,12 +358,14 @@
     }
 
     function getReviewPager(info) {
-        const pagers = [...info.doc.querySelectorAll("nav, [role='navigation']")].filter(nav =>
-            Boolean(info.table.compareDocumentPosition(nav) & 4) && isVisible(nav) &&
-            [...nav.querySelectorAll("button, a")].some(control => /^\d+$/.test(control.textContent.trim())));
-        if (pagers.length !== 1) return null;
-
-        const controls = [...pagers[0].querySelectorAll("button, a")].filter(isVisible);
+        const selectors = "nav, [role='navigation'], .pagination, .paginate, .pagination_wrap, .ag-paging-panel";
+        const pagers = [...info.doc.querySelectorAll(selectors)].filter(nav => {
+            if (!(info.table.compareDocumentPosition(nav) & 4) || !isVisible(nav)) return false;
+            return [...nav.querySelectorAll("button, a")].some(control => /^\d+$/.test(control.textContent.trim()));
+        });
+        const innermost = pagers.filter(pager => !pagers.some(other => other !== pager && pager.contains(other)));
+        if (innermost.length !== 1) return null;
+        const controls = [...innermost[0].querySelectorAll("button, a")].filter(isVisible);
         const numbered = controls.filter(control => /^\d+$/.test(control.textContent.trim()));
         if (!numbered.length) return null;
         const enabled = control => control && !control.disabled && control.getAttribute("aria-disabled") !== "true";
@@ -323,14 +375,18 @@
         const currentControl = active || numbered.find(control => !enabled(control)) || (numbered.length === 1 ? numbered[0] : null);
         const current = currentControl ? Number(currentControl.textContent.trim()) : null;
         const nextNumber = current === null ? null : numbered.find(control => Number(control.textContent.trim()) === current + 1);
-        if (enabled(nextNumber)) return { next: nextNumber };
+        const pageOne = numbered.find(control => Number(control.textContent.trim()) === 1);
+        const first = current === 1 ? null : [pageOne, ...controls].find(control => enabled(control) &&
+            (control === pageOne || /^(?:첫\s*페이지|처음\s*페이지|first\s*page)$/i.test(
+                (control.getAttribute("aria-label") || control.title || control.textContent).trim())));
+        if (enabled(nextNumber)) return { current, first, next: nextNumber };
         const afterNumbers = controls.slice(controls.indexOf(numbered.at(-1)) + 1);
         const onLastNumber = current === Number(numbered.at(-1).textContent.trim());
         const nextArrow = afterNumbers.find(control =>
             /^(?:다음\s*페이지|next\s*page)$/i.test((control.getAttribute("aria-label") || control.title || control.textContent).trim())) ||
             (onLastNumber && afterNumbers.length === 1 ? afterNumbers[0] : null);
-        if (nextArrow) return { next: enabled(nextArrow) ? nextArrow : null };
-        return onLastNumber && afterNumbers.length === 0 ? { next: null } : null;
+        if (nextArrow) return { current, first, next: enabled(nextArrow) ? nextArrow : null };
+        return onLastNumber && afterNumbers.length === 0 ? { current, first, next: null } : null;
     }
 
     function getVisibleReviewPageKey(info) {
@@ -357,21 +413,22 @@
         return false;
     }
 
-    function getGridApi() {
-        const docs = [document];
+    function getGridApi(reviewTable = null) {
+        const docs = [reviewTable?.ownerDocument || document];
         try {
             const iframes = document.querySelectorAll("iframe, frame");
             for (let i = 0; i < iframes.length; i++) {
                 try {
                     const fDoc = iframes[i].contentDocument || iframes[i].contentWindow?.document;
-                    if (fDoc && !docs.includes(fDoc)) docs.push(fDoc);
+                    if (!reviewTable && fDoc && !docs.includes(fDoc)) docs.push(fDoc);
                 } catch(e) {}
             }
         } catch(e) {}
 
         for (const doc of docs) {
             const win = doc.defaultView || window;
-            const gridEls = Array.from(doc.querySelectorAll(".ag-root-wrapper, .ag-root, [role='grid'], .ag-theme-balham, div[class*='ag-']"));
+            const gridEls = reviewTable ? [reviewTable, ...reviewTable.querySelectorAll(".ag-root, [role='grid'], .ag-body-viewport")] :
+                Array.from(doc.querySelectorAll(".ag-root-wrapper, .ag-root, [role='grid'], .ag-theme-balham, div[class*='ag-']"));
             for (const el of gridEls) {
                 if (el.__agComponent) {
                     const api = el.__agComponent.gridOptions?.api || el.__agComponent.gridApi;
@@ -379,7 +436,8 @@
                 }
             }
             if (win.angular) {
-                for (const el of [...gridEls, doc.querySelector("#content"), doc.querySelector(".seller-content"), doc.body].filter(Boolean)) {
+                const scopeEls = reviewTable ? gridEls : [...gridEls, doc.querySelector("#content"), doc.querySelector(".seller-content"), doc.body];
+                for (const el of scopeEls.filter(Boolean)) {
                     try {
                         const scope = win.angular.element(el).scope();
                         const api = scope?.gridOptions?.api || scope?.gridApi || scope?.vm?.gridOptions?.api || scope?.vm?.gridApi;
@@ -1637,7 +1695,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             const hex = entity[1]?.toLowerCase() === "x";
             const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
             return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
-        }).normalize("NFC").replace(/\s+/gu, " ").trim();
+        }).normalize("NFC").replace(/[\u200B\uFEFF]/gu, "").replace(/\s+/gu, " ").trim();
     }
 
     function parseReviewedList(rawText) {
@@ -1662,14 +1720,18 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         return reviews;
     }
 
-    function matchesReviewedReview(row, reviewed, category) {
-        if (!reviewed || !row.isNormalDisplay || row.isHidden || !row.replyStatusKnown ||
-            row.score !== reviewed.score || reviewed.category !== category ||
-            typeof row.reviewText !== "string" || !row.reviewText) return false;
-
-        // 작성자가 말줄임표를 쓴 경우라도 화면에 전체 본문이 있는지 확인한다.
-        if (!row.hasFullReviewText && /(?:\.{3}|…)$/u.test(normalizeReviewedText(row.reviewText))) return false;
-        return normalizeReviewedText(row.reviewText) === reviewed.text;
+    function getReviewedMismatch(row, reviewed, category) {
+        if (!reviewed || reviewed.category !== category) return "category";
+        if (!row.isNormalDisplay || row.isHidden) return "display";
+        if (!row.replyStatusKnown) return "replyStatus";
+        if (row.score !== reviewed.score) return "score";
+        const text = normalizeReviewedText(row.reviewText || "");
+        if (!text || (!row.hasFullReviewText && /(?:\.{3}|…)$/u.test(text))) return "textUnavailable";
+        if (text !== reviewed.text) {
+            if (!row.hasFullReviewText && reviewed.text.startsWith(text)) return "textUnavailable";
+            return "textChanged";
+        }
+        return null;
     }
 
     function showReviewedListState() {
@@ -1851,7 +1913,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         let unknownCategory = 0;
         const excluded = { answered: 0, hidden: 0, lowScore: 0, complaint: 0, notPraise: 0, unreadable: 0 };
         let outsideReviewedList = 0;
-        let reviewedMismatch = 0;
+        const reviewedMismatch = { category: 0, display: 0, replyStatus: 0, score: 0, textUnavailable: 0, textChanged: 0 };
         const selectedReviewNumbers = new Set();
         const candidates = [];
         let firstReviewNo = "";
@@ -1864,12 +1926,11 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (!firstReviewNo && reviewNo) firstReviewNo = reviewNo;
 
             const detectedCategory = classifyProductCategory(prodName, optionInfo);
-            if (!detectedCategory) {
-                unknownCategory++;
-                return;
-            }
-            if (detectedCategory !== category) {
-                otherCategory++;
+            const reviewed = reviewedList?.get(reviewNo);
+            if (!detectedCategory || detectedCategory !== category) {
+                if (reviewed?.category === category) reviewedMismatch.category++;
+                else if (!detectedCategory) unknownCategory++;
+                else otherCategory++;
                 return;
             }
             if (rowData.isHidden) {
@@ -1877,13 +1938,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 return;
             }
             if (reviewedList) {
-                const reviewed = reviewedList.get(reviewNo);
                 if (!reviewed) {
                     outsideReviewedList++;
                     return;
                 }
-                if (!matchesReviewedReview(rowData, reviewed, category)) {
-                    reviewedMismatch++;
+                const mismatch = getReviewedMismatch(rowData, reviewed, category);
+                if (mismatch) {
+                    reviewedMismatch[mismatch]++;
                     return;
                 }
                 if (rowData.isReplyRegistered) processedReviewNos?.add(reviewNo);
@@ -1909,7 +1970,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const summary = {
             checked, eligible: candidates.length, batchSize: batch.length,
             excluded, otherCategory, unknownCategory, reviewInfo,
-            reviewedMode: Boolean(reviewedList), outsideReviewedList, reviewedMismatch
+            reviewedMode: Boolean(reviewedList), outsideReviewedList, reviewedMismatch,
+            firstReviewNo
         };
         if (testOnly) return { status: "TESTED", ...summary };
         if (firstReviewNo && visited.has(firstReviewNo)) return { status: "PAGE_REPEAT" };
@@ -1922,7 +1984,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             const eligible = wanted.has(row.reviewNo) && !row.isHidden && !row.isAnswered &&
                 !(processedReviewNos && processedReviewNos.has(row.reviewNo)) &&
                 classifyProductCategory(row.prodName, row.optionInfo) === category &&
-                (reviewedList ? matchesReviewedReview(row, reviewedList.get(row.reviewNo), category) :
+                (reviewedList ? getReviewedMismatch(row, reviewedList.get(row.reviewNo), category) === null :
                     getReviewExclusion(row.score, row.reviewText, row.hasFullReviewText) === null &&
                     (!isGrid || row.replyStatusKnown));
             if (checkbox.checked !== eligible) checkbox.click();
@@ -2020,27 +2082,101 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
     }
 
+    async function inspectReviewPages(category, reviewedList) {
+        let info = findReviewTableInfo();
+        if (!info.rows.length) return { status: "WAIT" };
+
+        let pager = getReviewPager(info);
+        if (pager?.first) {
+            const moved = await advanceReviewPage(info, { next: pager.first });
+            if (!moved) throw new Error("첫 페이지로 이동하지 못해 전체 선별을 확인할 수 없습니다.");
+            info = findReviewTableInfo();
+            pager = getReviewPager(info);
+        }
+
+        const startsAtFirst = pager?.current === 1;
+        const pages = new Set();
+        let total = null;
+        let complete = false;
+        let note = "";
+        try {
+            while (true) {
+                const result = await prepareReplyBatch(category, true, new Set(), { reviewedList });
+                if (result.status === "WAIT") {
+                    note = "페이지가 변경되어 이후 리뷰는 확인하지 못했습니다.";
+                    break;
+                }
+                if (result.firstReviewNo && pages.has(result.firstReviewNo)) {
+                    note = "같은 페이지가 다시 표시되어 이후 리뷰는 확인하지 못했습니다.";
+                    break;
+                }
+                pages.add(result.firstReviewNo || `page-${pages.size}`);
+                if (!total) {
+                    total = result;
+                } else {
+                    for (const key of ["checked", "eligible", "outsideReviewedList", "otherCategory", "unknownCategory"]) {
+                        total[key] += result[key];
+                    }
+                    for (const key of Object.keys(total.excluded)) total.excluded[key] += result.excluded[key];
+                    for (const key of Object.keys(total.reviewedMismatch)) total.reviewedMismatch[key] += result.reviewedMismatch[key];
+                }
+                info = result.reviewInfo;
+                pager = getReviewPager(info);
+                if (!pager) {
+                    note = "페이지 이동 버튼을 확인하지 못해 전체 결과를 확정할 수 없습니다.";
+                    break;
+                }
+                if (!pager.next) {
+                    complete = startsAtFirst;
+                    if (!complete) note = "첫 페이지부터 확인하지 못했습니다.";
+                    break;
+                }
+                testBtn.innerText = `${pages.size}페이지 확인 · 다음 페이지 읽는 중`;
+                if (!await advanceReviewPage(info, pager)) {
+                    note = "다음 페이지가 표시되지 않아 확인된 범위만 집계했습니다.";
+                    break;
+                }
+            }
+        } catch (error) {
+            if (!total) throw error;
+            note = `검사를 마치지 못했습니다. ${error.message}`;
+        } finally {
+            const lastInfo = findReviewTableInfo();
+            const lastPager = lastInfo.rows.length ? getReviewPager(lastInfo) : null;
+            if (lastPager?.first && !await advanceReviewPage(lastInfo, { next: lastPager.first })) {
+                note = [note, "첫 페이지로 돌아가지 못했습니다."].filter(Boolean).join(" ");
+            }
+        }
+        if (!total) return { status: "WAIT" };
+        const reviewedTotal = reviewedList ? [...reviewedList.values()].filter(item => item.category === category).length : 0;
+        return { ...total, complete, note, checkedPages: pages.size, reviewedTotal };
+    }
+
     const testBtn = panel.querySelector("#bebesup-test-btn");
     const noReviewsMessage = "리뷰 목록을 찾지 못했습니다. 스마트스토어에서 리뷰를 검색해 주세요.";
-    function showSelectionSummary(category, result, testOnly) {
-        const excludedCount = Object.values(result.excluded).reduce((total, count) => total + count, 0);
+    function showSelectionSummary(category, result) {
         const lines = [
-            `[${getCategoryLabel(category)}] ${testOnly ? "선별 테스트 결과" : "답글 대상 0건"}`,
-            `현재 검색 페이지에서 읽음: ${result.checked}건`,
-            `선택한 상품군: ${result.eligible + excludedCount}건`,
+            `[${getCategoryLabel(category)}] ${result.complete ? "전체 검색 결과 선별 완료" : "확인한 범위의 선별 결과"}`,
+            `검색 결과 ${result.checkedPages}페이지 · ${result.checked}건 읽음`,
             `답글 작성 가능: ${result.eligible}건`,
-            `선택한 상품군 중 작성 제외: ${excludedCount}건`,
-            `  1~2점 ${result.excluded.lowScore}건 · 불만 감지 ${result.excluded.complaint}건`,
-            `  칭찬 기준 미충족 ${result.excluded.notPraise}건 · 이미 답글 등록 ${result.excluded.answered}건 · 블라인드·비노출 ${result.excluded.hidden}건`,
-            `  본문·평점·답글 상태 또는 선택 정보 미확인 ${result.excluded.unreadable}건`,
-            `다른 상품군: ${result.otherCategory}건 · 상품군 미확인: ${result.unknownCategory}건`
+            `이미 답글 등록 ${result.excluded.answered}건 · 비노출 ${result.excluded.hidden}건 · 선택 정보 미확인 ${result.excluded.unreadable}건`
         ];
         if (result.reviewedMode) {
-            lines.push(`검수 목록 밖 ${result.outsideReviewedList}건 · 검수 목록과 화면 정보 불일치 ${result.reviewedMismatch}건`);
+            const reasons = result.reviewedMismatch;
+            const excluded = Object.values(reasons).reduce((sum, count) => sum + count, 0);
+            const unlocated = Math.max(0, result.reviewedTotal - result.eligible - result.excluded.answered -
+                result.excluded.hidden - result.excluded.unreadable - excluded);
+            lines.push(
+                `불러온 해당 상품군 목록: ${result.reviewedTotal}건 · 선택 상품군 중 목록 밖 ${result.outsideReviewedList}건`,
+                `검수 목록 대비 원문 미확인 ${reasons.textUnavailable}건 · 본문 변경 ${reasons.textChanged}건`,
+                `평점 차이 ${reasons.score}건 · 상품군 차이 ${reasons.category}건 · 전시 상태 미확인 ${reasons.display}건 · 답글 상태 미확인 ${reasons.replyStatus}건`,
+                `확인한 검색 범위에서 못 찾은 검수 대상: ${unlocated}건`
+            );
+        } else {
+            lines.push("검수 목록이 없어 일반 선별 기준으로 검사했습니다.");
+            lines.push(`1~2점 ${result.excluded.lowScore}건 · 불만 ${result.excluded.complaint}건 · 칭찬 기준 미충족 ${result.excluded.notPraise}건`);
         }
-        if (result.eligible > result.batchSize) {
-            lines.push(`이번 작성창에 선택: ${result.batchSize}건 · 다음 배치: ${result.eligible - result.batchSize}건`);
-        }
+        if (result.note) lines.push(result.note);
         alert(lines.join("\n"));
     }
 
@@ -2051,9 +2187,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         testBtn.innerText = "페이지 검사 중...";
         const category = catSelect.value;
         try {
-            const result = await prepareReplyBatch(category, true);
+            const result = await inspectReviewPages(category, reviewedReviews);
             if (result.status === "WAIT") alert(noReviewsMessage);
-            else showSelectionSummary(category, result, true);
+            else showSelectionSummary(category, result);
         } catch (error) {
             alert(`선별 테스트 중 오류가 발생했습니다: ${error.message}`);
         } finally {
@@ -2099,6 +2235,11 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         analyzeBtn.disabled = true;
 
         try {
+            const startInfo = findReviewTableInfo();
+            const startPager = startInfo.rows.length ? getReviewPager(startInfo) : null;
+            if (startPager?.first && !await advanceReviewPage(startInfo, { next: startPager.first })) {
+                throw new Error("첫 페이지로 이동하지 못했습니다.");
+            }
             while (isAutoLoopRunning) {
                 const result = await findAndPrepareReplyBatch(category, {
                     autoSubmit: true,
