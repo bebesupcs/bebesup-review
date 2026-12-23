@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.37 (배치마다 미답변 다시 조회)
+                v2.8.38 (답글 선별·전라인 공통 보완)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -616,6 +616,21 @@
 
     function getReviewIssueText(text) {
         return text
+            .replace(/(?:빨리\s*)?안\s*말라(?:서|요)|(?:잘\s*)?안\s*찢어(?:지고|져서|지는\s*게)|찢어지지\s*않으면서|마르지\s*않도록|잘\s*마르지도\s*않고/gu, " ")
+            .replace(/먼지\s*없이\s*깔끔|먼지\s*닦(?:거나|을\s*때)|얼룩\s*닦을\s*때|제조일(?:도|이|은)?\s*오래된\s*게\s*아니라|종류\s*별로(?=\s*(?:가장|다|모두|항상|계속|한\s*번씩))|사용\s*시\s*불편함이\s*없/gu, " ")
+            .replace(/포장지(?:도|가|는|부터)?\s*(?:(?:한눈에\s*봐도|더|진짜|아주)\s*)?(?:고퀄|예쁘(?:게|네요)|색상(?:도|이)?\s*(?:이쁘네요|예쁘네요))|고급스런\s*프리미엄\s*포장지|포장지(?:도|가)?\s*한눈에\s*봐도\s*고퀄/gu, " ")
+            .replace(/(?:타사\s*제품\s*사용할\s*땐|다른\s*건|다른\s*제품은)[^.!?。]{0,55}(?:아쉬웠는데|이상한\s*냄새나고\s*하는데)(?=\s*(?:이번\s*베베숲|이번\s*제품|여기\s*꺼|베베숲))/gu, " ")
+            .replace(/저녁\s*늦게\s*시켰는데\s*바로\s*배송|없으면\s*아쉬운\s*물티슈/gu, " ")
+            .replace(/유통기한\s*표기\s*위치가\s*변경됐네요(?=\.\s*마감부쪽으로\s*바뀌었어요)|포장지\s*제품으로\s*사용하다가\s*만족/gu, " ")
+            .replace(/얇아서(?=[^.!?。]{0,35}(?:쓰기|쓰기에는)\s*부담\s*없)|건조할\s*때(?=\s*(?:아이|아기)?\s*피부에\s*발라)/gu, " ")
+            .replace(/(?:물기|수분)(?:가|이|도)?\s*적당(?:해|해서|하고|합니다)|끈적(?:임이|임)?\s*(?:없어서|없고|이지\s*않고)/gu, " ")
+            .replace(/포장지(?:도|가|는|부터)?\s*(?:(?:더|진짜|아주)\s*)?(?:고급(?:스러워요|져요)|예쁘(?:네요|게)|색상도\s*이쁘네요)/gu, " ")
+            .replace(/(?:제품|박스|포장)(?:의|에|도|은|이)?\s*파손\s*안\s*되게|(?:터진\s*거\s*)?오염된\s*거\s*없이/gu, " ")
+            .replace(/병원에서\s*출산\s*선물로\s*받은|출산하고\s*병원,?\s*조리원에\s*가져갈/gu, " ")
+            .replace(/발진(?:도|이)?\s*(?:안|않)\s*나고|(?:불필요한\s*)?스티커가\s*붙어\s*있지\s*않아/gu, " ")
+            .replace(/유통기한(?:이|은|도)?\s*20\d{2}년\s*\d{1,2}월까지로\s*찍혀\s*있어(?=\s*오래\s*두고\s*써도\s*괜찮)/gu, " ")
+            .replace(/시리즈\s*별로(?=\s*종류)|(?:조리원|여행|외출)[^.!?。]{0,14}(?:가지고|들고)\s*가려고|얇아서(?=\s*(?:집안일|청소용)\s*에?\s*쓰려고)/gu, " ")
+            .replace(/종류별로(?=\s*(?:모두|다|계속)\s*(?:사용|쓰))|더러워진\s*곳을\s*닦을\s*때|얼룩\s*닦으면|사기\s*좋아요(?=\s*[!.!?~]|$)/gu, " ")
             .replace(/이(?=물\s*티슈)/gu, "이 ")
             .replace(/(?:발진|두드러기|트러블|피부염|알레르기|가려움)(?:도|이|가|은|는)?\s*(?:없이|없고|없어서|없었어요|없었습니다|없네요|없어요|없습니다)(?=[\s.!?,。]|$)/gu, " ")
             .replace(/찢어지지\s*않고(?=\s*(?:탄탄|튼튼|견고))/gu, " ")
@@ -1577,6 +1592,32 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         "베베숲 시그니처 블루 70매 리필 10팩_"
     ].map(name => name.replace(/\s+/g, "")));
 
+    function isBebesupCommonAccessory(productName) {
+        const name = productName.toLowerCase().replace(/\s+/gu, "")
+            .replace(/^(?:\[[^\]]+\]|\(n멤버십무료배송\))+/gu, "");
+        return /^(?:베베숲(?:울트라와이드페이스타[올월]|개별포장일회용수건)|헬로프로젝트온오프스팀아이마스크)/u.test(name);
+    }
+
+    function classifyCommonAccessoryReview(score, text, hasFullReviewText) {
+        const body = text.replace(/\s+/gu, " ")
+            .replace(/(?:먼지\s*날리지\s*않을까|작지\s*않을까)\s*했는데[.\s…]*전혀요/gu, " ")
+            .replace(/(?:얼굴\s*피부\s*때문에\s*너무\s*스트레스\s*받아서|아이\s*얼굴에\s*자꾸\s*여드름이\s*나서)(?=[^.!?。]{0,16}(?:구매|써\s*보려고))/gu, " ")
+            .replace(/먼지(?:가|도)?\s*(?:없고요|안\s*나고)|개별로\s*포장(?:되|되어)\s*있는\s*게\s*(?:맘|마음)에\s*들어서/gu, " ")
+            .replace(/너무\s*비싼\s*거\s*사도\s*부담인데\s*딱\s*좋아요/gu, " 딱 좋아요 ");
+        const compact = body.replace(/\s+/gu, "");
+        if (/(?:다만|아쉽|불편해|너무짧|비싸(?:요|서|네)|비싼감|본인이사기엔아까|한번쓰기너무아깝기는|(?:배송|도착)[^.!?。]{0,15}(?:늦었|느렸)|2년도더된|환불|반품|교환|사용후[^.!?。]{0,20}(?:트러블|따갑|발진))/u.test(compact)) {
+            return "excluded";
+        }
+
+        const selected = classifyFirstPassReview(score, body, hasFullReviewText);
+        if (selected === "auto" || selected === "purchase") return "purchase";
+        if (selected === "excluded" || score < 4 || !hasFullReviewText && /(?:\.{3}|…)$/u.test(text)) return selected;
+
+        const usesProduct = /잘(?:써요|쓰고|사용했)|촉감(?:이)?부드러워|부드럽고|편해요|좋은거같아요|품질도좋|아주쫗아요|잘(?:쓸게요|쓸께요|써볼께요)|써봣어요(?:[.!]?촉감)|(?:구성|크기|두께|촉감)[^.!?。]{0,10}좋|(?:넓|도톰|두툼|촉촉)[^.!?。]{0,15}(?:좋|편|만족)/u;
+        const purchaseIntent = /(?:구매|주문|구비|사봤|사봣|미리준비|재주문)|(?:여행|해외)[^.!?。]{0,12}(?:써볼|쓰려구|쓰려고|가져가)/u;
+        return usesProduct.test(compact) || purchaseIntent.test(compact) ? "purchase" : "review";
+    }
+
     function classifyProductCategory(prodName, optionInfo = "") {
         const name = prodName.toLowerCase().replace(/\s+/g, "");
         const option = optionInfo.toLowerCase().replace(/\s+/g, "");
@@ -1584,7 +1625,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const skincare = matches(name, skincareKeywords);
         const detergent = matches(name, detergentKeywords);
         const skuName = name.replace(/^(?:\[[^\]]+\]|\(n멤버십무료배송\))+/gu, "");
-        const wipes = matches(name, wipesKeywords) || labeledWipesProducts.has(skuName);
+        const wipes = matches(name, wipesKeywords) || labeledWipesProducts.has(skuName) || isBebesupCommonAccessory(prodName);
         const skincareOption = matches(option, skincareKeywords);
         const detergentOption = matches(option, detergentKeywords);
 
@@ -1648,6 +1689,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (![3, 4, 5].includes(score) || !reviewText || (!hasFullReviewText && /(?:\.{3}|…)$/u.test(reviewText))) return "unreadable";
 
         const text = reviewText.replace(/\s+/g, " ");
+        if (hasDirectReviewComplaint(text)) return "complaint";
         const issueText = getReviewIssueText(text).replace(
             /(?:누락(?:이나|과|도|이)?\s*(?:파손|터짐)|파손|터짐)(?:도|이)?\s*(?:없이|없어서)(?=[\s.!?,。]|$)|얼룩(?:을|도)?\s*잘\s*닦(?:여요|입니다|습니다)|포장지(?:도|가|는)?\s*(?:산뜻하고|산뜻해|고급스럽고|고급지고|예뻐요)|스티커\s*문구(?:도|가|는)?\s*(?:너무\s*)?(?:마음|맘)에\s*들(?:어요|었습니다)|뒤집어\s*(?:보관해요|보관합니다|놓아요)(?=[\s.!?,。ㅎㅋ]|$)/gu,
             " "
@@ -1658,12 +1700,12 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (/만족스럽지|만족하지\s*않|불만족|좋지는?\s*않|좋지\s*못|추천하지\s*않|추천\s*안|(?:마음|맘)에\s*(?:안\s*들|들지\s*않)|기대\s*(?:이하|만큼은?\s*아니)|(?:뽑기|꺼내기|쓰기|사용하기)(?:가|는)?\s*(?:힘들|어렵|불편)|(?:배송|택배|도착)[^.!?。]{0,35}(?:(?:며칠|몇\s*주|일주일|[3-9]\s*일)(?:이나|씩)?\s*기다|너무\s*오래\s*걸)/u.test(text)) {
             return "complaint";
         }
-        if (score === 3 && (Array.from(text.replace(/\s/g, "")).length < 5 ||
+        if (score === 3 && (Array.from(text.match(/[\p{L}\p{N}]/gu) || []).length < 5 ||
             /보통|무난|그럭저럭|나쁘지|긴\s*(하지만|한데)|지만|다만/u.test(text))) return "notPraise";
         if (/아직\s*(?:사용\s*전|사용하진\s*않|써\s*보지\s*않)|써\s*보고\s*좋으면|상세한\s*판단은\s*다음/u.test(text)) return "notPraise";
 
         const positive = /좋아요|좋네요|좋습니다|좋았|좋고|좋은\s*거\s*같|만족|추천해|추천합니다|잘\s*(?:쓰|쓸|사용|닦)|(?:마음|맘)에\s*들|배송(?:이|도)?\s*빠르|부드러워|부드럽습니다|촉촉해|최고|훌륭|정착/u;
-        if (positive.test(text)) return null;
+        if (positive.test(text) || (score === 3 && hasThreeStarPraise(text.replace(/\s+/gu, "")))) return null;
         if (score >= 4 && /마르지\s*않(?:고|아서)[^.!?。]{0,12}편해요/u.test(text)) return null;
         if (score >= 4 && /(?:마음|맘)에\s*드(?:니|네요)|(?:마음|맘)에\s*듭니다|좋아용|조아요|좋어요|좋아해요|추천드려|향(?:이|도)?\s*(?:(?:넘|너무|정말|매우)\s*)?좋아서|(?:쓰기|사용하기|다니기|뽑혀서)\s*편(?:한|해요)|계속\s*(?:사용|쓰)|늘\s*사용|(?:몇|\d+)\s*년째[^.!?。]{0,18}(?:쓰|사용)|애용|필수[템품탬]|다시\s*주문|매번\s*(?:주문|쓰)|다음에\s*또\s*이용|가성비[^.!?。]{0,15}이만한게\s*없|좋은\s*물티슈/u.test(text)) return null;
         if (score >= 4 && /굿|재구매|늘\s*쓰|항상\s*(?:쓰|사|구매)|꾸준히\s*(?:쓰|사용|구매)|믿고\s*(?:쓰|사|구매)|또\s*(?:살|시킬|구매|주문)|계속\s*구매|이것만\s*사용|(?:베베숲만|이거만)\s*써|자주\s*사는|결국\s*여기로\s*돌아|쟁여템|배송(?:이|도)?\s*(?:(?:엄청|진짜|정말|너무)\s*)?(?:빠르|빨라)|빠른\s*배송\s*감사|좋은\s*(?:상품|제품|사이즈)|제품도\s*좋|좋으네요|좋아여|좋[다아]\s*하시|좋아하세요|좋다고\s*하네|(?:패키지|디자인)(?:가|이)?\s*(?:참\s*)?(?:이쁘|예쁘)|마음이\s*편|(?:마음|맘)에\s*드네|도톰하고|두께도\s*(?:도톰|적당|괜찮)|두껍고\s*쓸만|(?:가성비|가격\s*대비)\s*(?:좋|괜찮)|가격(?:도|이)?\s*저렴|잘\s*맞아요|잘\s*샀|편리해요|편합니다|편하고|들고\s*다니기\s*딱|휴대용으로\s*딱|촉촉하게\s*(?:잘|해)|튼튼해요|최신\s*제조\s*상품[^.!?。]{0,35}넉넉하게/u.test(text)) return null;
@@ -1848,8 +1890,14 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (row.score !== reviewed.score) return "score";
         const text = normalizeReviewedText(row.reviewText || "");
         if (!text || (!row.hasFullReviewText && /(?:\.{3}|…)$/u.test(text))) return "textUnavailable";
+        if (hasDirectReviewComplaint(text)) return "textChanged";
         if (row.score === 3 && getReviewExclusion(3, text, row.hasFullReviewText)) return "textChanged";
-        if (reviewed.automatic && classifyFirstPassReview(row.score, text, row.hasFullReviewText) !== "auto") return "textChanged";
+        if (category === "WIPES" && isBebesupCommonAccessory(row.prodName)) {
+            if (classifyCommonAccessoryReview(row.score, text, row.hasFullReviewText) !== "purchase") return "textChanged";
+        } else if (reviewed.automatic) {
+            const expected = reviewed.replyKind === "purchase" ? "purchase" : "auto";
+            if (classifyFirstPassReview(row.score, text, row.hasFullReviewText) !== expected) return "textChanged";
+        }
         if (reviewed.text !== undefined) {
             if (text === reviewed.text) return null;
             if (!row.hasFullReviewText && reviewed.text.startsWith(text)) return "textUnavailable";
@@ -2065,7 +2113,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (reviewInfo.rows.length === 0) return { status: "WAIT" };
 
         const selectedReviewNumbers = new Set();
-        const candidates = [];
+        const candidates = new Map();
         let firstReviewNo = "";
 
         const BATCH_TARGET_LIMIT = 50;
@@ -2076,6 +2124,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (!firstReviewNo && reviewNo) firstReviewNo = reviewNo;
 
             const detectedCategory = classifyProductCategory(prodName, optionInfo);
+            const commonAccessory = detectedCategory === "WIPES" && isBebesupCommonAccessory(prodName);
             const reviewed = reviewedList?.get(reviewNo);
             if (reviewed?.category === category) {
                 seenReviewedNos?.add(reviewNo);
@@ -2095,7 +2144,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     return;
                 }
             } else if (detectedCategory !== category || rowData.isHidden ||
-                getReviewExclusion(score, reviewText, rowData.hasFullReviewText)) {
+                (commonAccessory ? !rowData.isNormalDisplay || !rowData.replyStatusKnown ||
+                    classifyCommonAccessoryReview(score, normalizeReviewedText(reviewText || ""), rowData.hasFullReviewText) !== "purchase" :
+                    getReviewExclusion(score, reviewText, rowData.hasFullReviewText))) {
                 return;
             }
 
@@ -2105,10 +2156,15 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             }
             skippedReviewed?.delete(reviewNo);
 
-            candidates.push(reviewNo);
+            candidates.set(reviewNo, commonAccessory || reviewed?.replyKind === "purchase" ? "purchase" : "praise");
         });
 
-        const batch = candidates.slice(0, BATCH_TARGET_LIMIT);
+        const batchKind = [...candidates.values()].includes("praise") ? "praise" : "purchase";
+        const batch = [...candidates].filter(([, kind]) => kind === batchKind)
+            .slice(0, BATCH_TARGET_LIMIT).map(([reviewNo]) => reviewNo);
+        if (batchKind === "purchase") {
+            replyMsg = "안녕하세요, 베베숲입니다. 저희 제품을 선택해 주시고 소중한 리뷰를 남겨주셔서 감사합니다. 사용하시면서 궁금하신 점이 생기면 언제든 편하게 문의해 주세요.";
+        }
 
         if (firstReviewNo && visited.has(firstReviewNo)) return { status: "PAGE_REPEAT" };
         if (firstReviewNo) visited.add(firstReviewNo);
@@ -2121,8 +2177,11 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 !(processedReviewNos && processedReviewNos.has(row.reviewNo)) &&
                 classifyProductCategory(row.prodName, row.optionInfo) === category &&
                 (reviewedList ? await getReviewedMismatch(row, reviewedList.get(row.reviewNo), category) === null :
-                    getReviewExclusion(row.score, row.reviewText, row.hasFullReviewText) === null &&
-                    (!isGrid || row.replyStatusKnown));
+                    (category === "WIPES" && isBebesupCommonAccessory(row.prodName) ?
+                        row.isNormalDisplay && row.replyStatusKnown &&
+                        classifyCommonAccessoryReview(row.score, normalizeReviewedText(row.reviewText || ""), row.hasFullReviewText) === "purchase" :
+                        getReviewExclusion(row.score, row.reviewText, row.hasFullReviewText) === null &&
+                        (!isGrid || row.replyStatusKnown)));
             if (checkbox.checked !== eligible) checkbox.click();
             if (checkbox.checked && eligible) selectedReviewNumbers.add(row.reviewNo);
         }, "select");
@@ -2463,17 +2522,92 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     }
 
 
+
+    function hasDirectReviewComplaint(text) {
+        const compact = text.replace(/\s+/gu, "");
+        const skinReaction = /(?:얼굴|피부|뺨|볼|손|엉덩이|아기)[^.!?。]{0,22}(?:빨개(?:졌|지|요)|붉어(?:졌|지)|발갛게(?:됐|되)|따가(?:웠|워))|(?:쓰고|사용하고|닦고|닦았는데|닦았더니)[^.!?。]{0,20}(?:빨개졌|붉어졌|두드러기|발진이생겼)/u;
+        const stuckCap = /(?:캡|뚜껑|접착|스티커)[^.!?。]{0,32}(?:안떼|안때|떼(?:지|어지)지않|안떨어|안뜯|떼기힘|분리(?:가)?(?:잘)?안|뜨기어렵)|(?:캡|뚜껑)(?:은|는|을|를)?(?:도대체|도다체)?어떻게떼|(?:캡|뚜껑)[^.!?。]{0,20}접착(?:이|은|도)?(?:너무|아주)?세|(?:캡|뚜껑)[^.!?。]{0,45}뜯(?:기|을때)(?:가|는)?(?:너무|많이|좀)?힘들/u;
+        const other = /(?:아기|아이)(?:얼굴|피부)?(?:에는|엔|은|가)?안맞(?:는|아|았)|(?:배송|택배|도착)(?:이|은|도)?(?:좀|조금|너무)?(?:느렸|늦었|늦어)|비해(?:서는|서|선)?좀그래|수분(?:량|감)?(?:이|가|은|는)?(?:좀|조금|많이|너무)?(?:부족|없네요)/u;
+        return skinReaction.test(compact) || stuckCap.test(compact) || other.test(compact);
+    }
+
+    function hasThreeStarPraise(compact) {
+        return /빠른(?:배송|발송)(?:감사|만족)|(?:배송|발송)(?:도|이)?(?:정말|진짜)?(?:빠르|빨라|빨랐)|빠르게(?:잘|질)받았|(?:늘|매번|항상)?믿고(?:쓰는|씁니다|써요|주문해요)|(?:항상|늘|매번|꾸준히)(?:즐겨쓰|애용)|필수품(?:입니|이에)|유용하게쓰고/u.test(compact);
+    }
+
+    function hasPurchaseContext(compact) {
+        const order = "(?:샀|삿|사봤|사봄|사봅|사볼|사보|샀습|구매(?:했|합|하였|해봤|해봐|해보|해봣|해봒|봒|하게됐)|구입(?:했|합|하였|해봤|해봐|해보|함|하게됐)|주문(?:했|합|하였|해봤|해봐|해보|해써|하게됐)|선택(?:했|합|했어)|쟁(?:여|겨)(?:놨|뒀|두|놓)|(?:미리)?준비(?:했|햇|해|해놨))";
+        const purpose = "(?:아기용|아가용|아이용|애기용|신생아용|(?:아기|아가|신생아|아이|애기)(?:한테|에게|도)?(?:전용물티슈|물티슈|물티수|바디로션|쓰|쓰려고|사용|위해)|(?:곧)?태어날아기|(?:아기|아가)가태어나서|아기맞이|신생아맞이|출산(?:준비|예정)|출산준비물|조리원|아기준비위해|외출|여행|휴대용|청소용|집안일|사무실|회사에서|어린이집|유치원|부모님|선물|배변훈련|강아지(?:들)?발|생분해(?:가가능한|되는)?원단)";
+        const source = "(?:신생아|아기)?[^.!?。]{0,14}(?:유명(?:한|해서|하길래)|추천받|추천이많|좋다고해서|좋다해서|좋다고그러길래|두껍고넓다고해서|성분좋|후기가좋|리뷰가좋|평이좋|랭킹이높|쇼핑에서추천)";
+        const purchaseByPurpose = new RegExp(purpose + "[^.!?。]{0,38}" + order, "u");
+        const purchaseByReputation = new RegExp(source + "[^.!?。]{0,21}" + order, "u");
+        const firstTrial = new RegExp(
+            "(?:처음으로|새롭게|다른버전으로|다른라인(?:으로)?|이번에(?:세일|할인)|세일할때|마침라방|필요해서|무향이라서|생분해원단이라)[^.!?。]{0,18}" + order,
+            "u"
+        );
+        const change = /(?:기존에|원래|타브랜드|다른브랜드|쓰던|사용중인|시그니처|블루에코|베베숲|무향)[^.!?。]{0,24}(?:쓰(?:다|다가)|써봤|사용중|사용했|사다(?:가)?)[^.!?。]{0,28}(?:프리미엄|아쿠아|다른라인|처음(?:써|사용)|이번에새롭게|넘어(?:왔|오ㅓㅆ)|바꿨|바꿔|바꾸)|(?:다른|더도톰(?:한|란))(?:것|거|라인)?도?(?:한번)?사(?:볼게요|보려고요|보려구요|보겠습니다)/u;
+        const preparation = /애기태아나는준비로[^.!?。]{0,15}쟁였|아주잘받았(?:습니다|어요)[.!?~]*처음쓰는건데|(?:곧)?(?:아기|아가|아이)가?(?:곧)?태어나[^.!?。]{0,15}(?:미리)?(?:쟁여놨|준비해놨)|(?:아기|아가|아이)(?:가)?태어나기전(?:에)?미리준비|애기낳으러가기전에샀|첨시켜보는색깔|부모님댁에보내드렸|잘받았습니다[.!?~]*아직사용전|개봉전인데잘써볼게요/u;
+        return purchaseByPurpose.test(compact) || purchaseByReputation.test(compact) ||
+            firstTrial.test(compact) || change.test(compact) || preparation.test(compact);
+    }
+
     function classifyFirstPassReview(score, text, hasFullReviewText) {
+        if (/세일\s*자주\s*해\s*주세[요여]|또\s*할인\s*해\s*주세[요여]/u.test(text)) return "review";
+        const baseline = classifyBaselineReview(score, text, hasFullReviewText);
+        if ((baseline !== "review" && baseline !== "excluded") || !text ||
+            (!hasFullReviewText && /(?:\.{3}|…)$/u.test(text)) || hasDirectReviewComplaint(text)) return baseline;
+        return classifyAdditionalPositiveReview(score, text) ?? baseline;
+    }
+
+    function classifyAdditionalPositiveReview(score, text) {
+        if (score < 4 || score > 5) return null;
+        const compact = text.replace(/\s+/gu, "");
+        const context = compact
+          .replace(/자극(?:이|도)?없(?:어서|고|이|었(?:어요|습니다))(?=[.!?~,ㅎㅋ👍]|구매|$)|찢어지지않으면서|두장이붙지않고|유통기한이20\d{2}년\d{1,2}월까지로찍혀있어(?=오래두고써도괜찮)|두껍진않지만얇은것도아니어서보통두께|없으면찝찝할정도|혹시얇을까봐걱정했는데/gu," ")
+          .replace(/이만한제품없어요|다른제품사용하다가호되게당하고다시돌아왔네요|아기는없지만강아지|실망은안할것[.]?같아요|다른(?:거|물티슈)는?못쓰(?:겠네요|겠어요|거같네요|고|요)|없으면아쉬운물티슈|사용하기괜찮다고하네요|자연스럽게잘뽑혀요/gu," ");
+        if (getReviewExclusion(score,context,true)==="complaint") return null;
+        const bad = /(?:문의|질문|교환|환불|반품|취소|불만|실망|품절|누락|파손|하자|문의|제발|비싸|부담스|먼지|발진|트러블|두드러기|붉어|가렵|따갑|알레르기|부족|더(?:좋|촉촉|도톰|두껍|부드럽|편하)[^.!?。]{0,10}(?:면|었으면|았으면)|떨어지지않(?:네요|아요)|문제|냄새가심|억지|후회)|(?:부담이(?:돼|되)|잘못왔|찢어졌|손상|고장|눌려|늦(?:네|어|었)|미끌|샜|새서|안뜯|안닦)|(?:다만|근데|그런데|지만|은데)[^.!?。]{0,36}(?:그냥|보통|무난|별로|적거나|덜|작아요|얇|아쉽|않아)|(?:수분|가격|향|크기|두께)[^.!?。]{0,13}(?:부족|강해|부담|비싸)/u;
+        if (bad.test(context)) return null;
+        const purchase = /(?:유명해서|좋다고해서|평이좋아서|제일믿을수있어서|세일할때|가격이좋길래|가격세일해서|다써서사야지했는데마침|(?:여행|외출|출산|신생아|친정|선물|아기)[^.!?。]{0,10}(?:용|준비|위해|로))[^.!?。]{0,24}(?:샀|구[입매](?:했|합|해|하러)|주문(?:했|합|해)|쟁[여겨]놨)|^(?:처음|첨)사봤어요|^그래도베베숲이니까믿고|^(?:작아서)?(?:외출|여행|휴대)용으로좋아보여요|^아기준비위해쟁겨놧어요|(?:라방|라이브)[^.!?。]{0,15}(?:저렴하게|할인할때)[^.!?。]{0,9}(?:구입|구매|겟했)/u;
+        if (/(?:써보고좋으면|좋아보여|아직사용전|처음써보는베베숲라인|잘써볼|편할것같|추천받|다음에.*(?:구매|주문)할것)/u.test(compact) && purchase.test(compact)) return "purchase";
+        const praise = /한장씩잘(?:나와|뽑혀|빠져)|잘뽑히고|(?:디자인|패키지|포장지)[^.!?。]{0,17}(?:고급|이쁘|예쁘|깔끔)|(?:고급스런|고급스러운)프리미엄포장지|^실제포장지색상도이쁘네요|처음사용하는데생각보다괜찮은것같아요|괜찮네요|갠찬은거같아요|생각보다도톱하고종아요|훨씬나아요|너무잘써요|(?:사용해본중에|쓰던중에)(?:마음|맘)에드는|(?:필요할때)?한장씩유용하게사용|(?:적당한수분|적당한크기).{0,16}편리함|폭신하고적당히촉촉|부드러운느낌이고|휴대용(?:물티슈|으로)(?:딱|적합)|(?:사이즈|크기)가딱맞|쓴기억[^.!?。]{0,54}너무좋아서|생분해된다고해서쓰고|사용하기정말편해|좋아서자주쓰고있?[잇]?어요|(?:도톰|도툼|두껍)[^.!?。]{0,17}(?:딱이에요|마음에들|맘에들|좋습니다)|(?:아기전용과일반용모두|두제품모두)베베숲사용하고있어요|몇년째사용중|(?:[nN]|\d+)년째사용중인베베숲|(?:아기|우리집|저희집)[^.!?。]{0,10}늘베베숲써요|(?:우리집필수템|가방에항상챙겨서)|가방마다다들어가있|어릴때부터계속썼던|이만한제품없어요|늘믿고씁니다|베베숲말고다른물티슈는못써요|^물티슈는무조건베베숲|^외출용으로너무잘써요|^딱히(?:&hellip;|…|[.])+설명필요없습니다[.!]*good|선물해주니좋아하네요|문안에쟐넣어주셨어요|상품도잘배송되었|저렴하게샀습니다/iu;
+        const contextualPraise = /(?:도톰|두껍|촉촉|두툼)[^.!?。]{0,14}(?:괜찮|갠찬|좋|부드러)|(?:꾸준|항상|쭉)[^.!?。]{0,4}(?:이용|사용)[^.!?。]{0,13}(?:최고|쵝)|(?:물티슈|제품)[^.!?。]{0,10}(?:이거로|이걸로)정착|기존에(?:쓰고있|사용중)[^.!?。]{0,24}프리미엄이라서구매|(?:맘|마음)편히쓸수있는제품이라쓰고있어요|(?:선물로항상이용|집에서(?:도)?쓰지만출산선물로항상)(?:중|해요|입니다)?|(?:가격|크기|포장지)[^.!?。]{0,16}(?:색상도이쁘네요|잘산것같아요|작아서너무귀여워요)/u;
+        if (contextualPraise.test(compact) || praise.test(compact)) return "auto";
+        if (purchase.test(compact)) return "purchase";
+        return null;
+    }
+
+    function classifyBaselineReview(score, text, hasFullReviewText) {
         const exclusion = getReviewExclusion(score, text, hasFullReviewText);
         if (exclusion === "lowScore" || exclusion === "unreadable" || exclusion === "complaint") return "excluded";
         const compact = text.replace(/\s+/gu, "");
-        const complaint = /수분(?:량|감)?(?:이|가|은|는)?(?:좀|조금|많이|너무)?부족|가격(?:대|이|은|도)?[^.!?。]{0,15}(?:올라|부담|비싸|차이)|향(?:이|은)?(?:너무|좀|조금)?강|종류(?:가|는)?너무많|사용(?:이|할때)?(?:좀|조금)?불편|(?:취급|재고|상품)(?:이|가)?[^.!?。]{0,9}없어|(?:작|얇|흐리|거칠)(?:아서|아요|어요|네요|더라)|두께(?:감)?(?:은|이|는|가|음)?얇은거같|(?:조금|살짝|생각보다)얇은|품절|안나오|안뽑/u;
-        if (complaint.test(compact)) return "excluded";
-        if (/지만|다만|근데|출시(?:되면|하면)|(?:주문|사용|구매)하게될|(?:좋|괜찮|사용하|있|없|크|작|얇|두껍|두툼하)긴(?:한데|하지만)|아직|않았|않아봤|안써봤|안써보고|써보고|좋(?:다고|다길래|다해서|다하여)|평(?:이|가)?좋|추천받|기대(?:돼|해|중|합)|써보겠|잘(?:받아|써볼)|궁금|그냥저냥|그럭저럭|무난|보통|나쁘지|더(?:있었|좋았)으면/u.test(compact)) return "review";
+        if (score >= 4 && /^(?:(?:너무|항상)?감사합니다(?:감사합니다|수고하세요)?[!~.^♡❤]*|(?:[👍👏❤♥♡💚][\uFE0F\u{1F3FB}-\u{1F3FF}]*[!~]*)+)$/u.test(compact)) {
+            return "purchase";
+        }
+        const issue = getReviewIssueText(compact);
+        const complaint = /수분(?:량|감)?(?:이|가|은|는)?(?:좀|조금|많이|너무)?부족|가격(?:대|이|은|도)?[^.!?。]{0,15}(?:올라|부담|비싸|차이)|향(?:이|은)?(?:너무|좀|조금)?강|종류(?:가|는)?너무많|사용(?:이|할때)?(?:좀|조금)?불편|(?:취급|재고|상품)(?:이|가)?[^.!?。]{0,9}없어|(?:작|얇|흐리|거칠)(?:아요|어요|네요|더라)|두께(?:감)?(?:은|이|는|가|음)?얇은거같|(?:조금|살짝|생각보다)얇은|(?:좀|조금|생각보다)얇긴해|품절|안나오|안뽑/u;
+        if (complaint.test(issue)) return "excluded";
 
-        const positive = /좋아요|좋네요|좋습니다|너무좋|최고|굿|만족(?:해|합|스럽|이에|입니)|추천(?:해요|합니다)|(?:제일|젤)좋|잘(?:쓰고|사용|닦|맞)|(?:맘|마음)에들|(?:배송|발송)(?:이|도)?(?:아주|정말|진짜|넘|너무)?(?:빠르|빨라|빨랐)|빠른(?:배송|발송)|(?:배송|상품)?잘받았|편리(?:해요|합니다)|쓰기편|촉촉(?:해|하네요)|도톰(?:해요|하고좋|해서좋)|튼튼(?:해요|합니다)|가성비(?:좋|최고)|또(?:구매|주문)|재구매|다시(?:구매|주문)|(?:늘|항상|매번|계속|꾸준히|오랫동안|줄곧|신생아때부터)(?:쓰|써|사용|구매|주문)|(?:이거|이것|이제품|베베숲|여기꺼)만(?:쓰|써|씁|사용|구매)|\d+년(?:째|동안|넘게)(?:쓰|써|사용)|(?:물티슈는|역시|항상)베베숲(?:이죠|입니다|이에요|이예요|쓰|씀)|쟁여(?:두|놓)|항상(?:필요|있는)|(?:부드럽|두툼|도톰)(?:고|하네요|해요|해서)|(?:포장|패키지)(?:도|가|이)?(?:깔끔|고급|예뻐|이뻐)|(?:저렴하게|좋은가격에)잘(?:샀|구매)|(?:몇|\d+)년[^.!?。]{0,8}(?:쭉|계속|꾸준히)(?:쓰|써|사용)|(?:제품|브랜드)(?:만)?쭉(?:써|쓰|사용)/u;
-        if (score === 3) return exclusion === null && positive.test(compact) ? "auto" : "excluded";
-        return positive.test(compact) ? "auto" : "review";
+        // 구매 이야기에는 체감 효과나 사용 만족을 전제로 하지 않는 문구를 쓴다.
+        const purchaseContext = compact.replace(/(?:아직)?(?:사용전|안써봤|써보지않았|사용해보지않았)(?:이지만|지만)/gu, "");
+        const purchase = score >= 4 && !/(?:지만|근데|불만|결함|어떡|어떻게|소용없)/u.test(purchaseContext) &&
+            !/(?:^|[\s.!?,。])다만/u.test(text) && hasPurchaseContext(compact);
+
+        const confidenceText = compact
+            .replace(/(?:같은베베[숲숩]이지만|애기가있는집은아니지만)/gu, " ")
+            .replace(/(잘썼어요|잘사용했어요)(?:내년에도|다음에도)잘써볼/gu, "$1");
+        const uncertain = /지만|근데|출시(?:되면|하면)|(?:주문|사용|구매)하게될|(?:좋|괜찮|사용하|있|없|크|작|얇|두껍|두툼하)긴(?:한데|하지만)|아직(?:안|사용전|개봉전|써보지)|안써봤|안써보고|써보고좋으면|좋(?:다고|다길래|다해서|다하여)|평(?:이|가)?좋|추천받|기대(?:돼|해|중|합)|써보겠|사용해볼|잘(?:받아볼|써볼|사용할게|쓸게)|궁금|그냥저냥|그럭저럭|무난|보통(?!배송)|나쁘지|아기(?:가|는)?곧태어|곧출산|더(?:있었|좋았)으면/u;
+        if (uncertain.test(confidenceText) || /(?:^|[\s.!?,。])다만/u.test(text) ||
+            (score === 3 && /쓸만|그런대로|딱히/u.test(compact))) return purchase ? "purchase" : score === 3 ? "excluded" : "review";
+
+        const productPraise = /좋아요|좋아오|좋아효+|조아용|조아여|좋으늬ㅣ요|좋네요|좋습니다|좋으네|좋아여|좋으요|좋앙|조아요|좋슴니다|젛아요|너무좋|최고|최강|굿|짱이|만족(?:해|합|스럽|스러|이에|입니)|(?:강추|추천(?:해요|합니다))|(?:제일|젤)(?:좋|괜찮)|잘(?:쓰고|썼|사용하고|사용중|닦|맞|이용하고)|(?:맘|마음)에(?:들|듭)|(?:가격대비|가성비)(?:좋|괜찮|괜찬|최고)|(?:쓰|사용하)(?:기|기가)(?:너무|진짜|정말)?(?:편|좋)|사용할때편|편리(?:해요|합니다)|부드럽고|두툼하네요|두툼해서[^.!?。]{0,15}한장이면|휴대하기편|부드럽게(?:발리고|닦)|괜찮은제품|향기좋아서|잘씁니다|맘이편해|가격도적당|두꺼워서(?:오히려)?적게쓰|확실히두꺼워요|도톰하니괜찮|짱짱해요|깨끗해지는기분|가격이착해서|사용하기부담없|쓰기부담없|두께감(?:이)?(?:적당|좋)|두께랑양이많아|물기(?:가|도)?적당하고크기도괜찮|물기가적당하고|도톰한두께감으로한장|이만한가성비[^.!?。]{0,8}있을까요|향(?:이|도)?과하지도않고딱좋|딱히단점이없|갑갑하지않|조아용|조아여|좋아효|좋아오|개좋음|좋으늬ㅣ요|톡톡하니좋|재질(?:이)?좋|촉촉(?:해|하네요|함)|도톰(?:해요|하고좋|해서좋|한편)|든든하네요|기대이상|잘안(?:말라|찢어)|(?:패키지|포장지)(?:도|가|이|부터)?(?:더)?(?:깔끔|고급|예뻐|이뻐)/u;
+        const loyalty = /(?:신생아|신상아|아기|애기|태어날|첫째)때부터[^.!?。]{0,18}(?:쭉|쭈욱|지금까지|계속)?(?:쓰|써|사용)|믿고(?:쓰|써|씁)|(?:이거|이것|이제품|이물티슈|베베숲|블루에코|여기꺼)만[^.!?。]{0,10}(?:쓰|써|씁|사용|구매|삽|찾)|(?:돌고돌아|결국)[^.!?。]{0,12}(?:베베숲|돌아)|정착(?:했|한|해|이고)|쟁(?:여|겨)(?:두|둬|놓|놨)|(?:재구매|다시(?:구매|주문)|(?:늘|항상|매번|계속|꾸준히|오랫동안|줄곧)(?:사는제품|사서쓰|사서구매해서쓰|여기(?:꺼|거)만?써|아(?:기|이)에게쓰|이걸로사용|쓰|써|씁|미리미리주문|사용|구매|주문|이용|구입))|떨어질때마다(?:구매|주문)|(?:몇|\d+)년[^.!?。]{0,12}(?:쓰|써|사용)|(?:물티슈는|역시|항상)(?:무조건)?베베숲(?:이죠|입니다|이에요|이예요|쓰|씀|인것)|베베숲(?:은|이)?사랑|(?:집이면|가정의)베베숲필수|항상있는베베숲|자주(?:써|쓰던|사용하고|사용하는제품|이용하는제품|자주구매)|자주자주구매|자주(?:사용|이용)하는제품|자주사용하고있|계속(?:믿고)?씁니다|(?:계속|오래)쓰(?:고있는데|던거라|던거여서)|(?:항상)?안심하고쓰는제품|물티슈만(?:사용|씁)|늘베베숲만애용|베베숲(?:이죵|이에여)|늘여기(?:꺼|거)(?:만)?써|항상아이에게쓰|늘쟁이고|다쓰면쟁이는|재주문입니다|재주문하렵니다|반복구매하는제품|이용해요|항상(?:이걸로|여기걸로)사용|언제나베베숲(?:과함께|입(?:니다|이다))|오래쓰고있는데다른제품|신생아때부터여기것만|어릴때부터쓰던베베숲|매번(?:삽니다|사서씁)|다른제품은이제못써|출산선물로항상이용|물티슈(?:계의에르메스|goat)|내평생에동반자로|(?:한달|한달동안)사용잘하고|(?:반복구매|재주문)하는제품|재주문입니다|(?:이거|이것|이제품)만\d+번째|(?:아이|애들)(?:들)?어릴때부터쓰던|(?:우리집|집에)없어서는안될생필품|베베숲(?:물티슈)?만(?:주문|이용|사용|씁|써)|다쓰면쟁이|기존에썼는데좋아서|첫째둘째모두베베숲|출산선물로항상이용|언제나베베숲(?:과함께|입(?:니다|이다))|물티슈는(?:항상)?베베숲(?:이죵|이좋죠|입니|이예|이에여)?[!~♡]+/u;
+        const deliveryOrPurchase = /(?:배송|발송)(?:이|도)?(?:아주|정말|진짜|넘|너무|엄청|진짜엄청)?(?:빠르|빨라|빨랐)|빠른(?:배송|발송)|당일배송(?:및할인)?에놀랐|(?:배송|상품)?잘받았|(?:착한|좋은)가격(?:에|으로)(?:잘)?(?:샀|구매)|좋은가격으로구매잘|저렴하게샀어요|저렴한가격에(?:잘)?(?:샀|구매)|(?:싸게|저렴하게)잘(?:샀|산|구매)|빠른재송|(?:정말|진짜)?빠르게도착|깔끔하게배송(?:됐|되었)|행사해서정말저렴하게샀|정말저렴하게샀|저렴한가격에구입|저렴히잘구매|(?:양도많고)?가격도적당|저렴하?고배송도빠르|정말빠르게도착|배송(?:이|도)?(?:진짜|엄청)?빠릅니다|깔끔하게배송되었|좋은가격(?:이|에|으로)구매잘|구매잘했|저렴한가격에구입|저렴히잘구매|(?:양도많고)?가격도적당|저렴하게잘삿|싸게나왔길래미리사|가격대비성능및세정력좋/u;
+
+        if (score === 3) return exclusion === null &&
+            (hasThreeStarPraise(compact) || productPraise.test(compact)) ? "auto" : "excluded";
+        if (productPraise.test(compact) || loyalty.test(compact) || deliveryOrPurchase.test(compact)) return "auto";
+        return purchase ? "purchase" : "review";
     }
 
     async function collectCurrentReviews(category) {
@@ -2498,11 +2632,15 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     row.isReplyRegistered || !row.replyStatusKnown || !row.isNormalDisplay || row.isHidden ||
                     !checkbox || checkbox.disabled || classifyProductCategory(row.prodName, row.optionInfo) !== category) return;
                 const text = normalizeReviewedText(row.reviewText || "");
-                const decision = classifyFirstPassReview(row.score, text, row.hasFullReviewText);
+                const decision = category === "WIPES" && isBebesupCommonAccessory(row.prodName) ?
+                    classifyCommonAccessoryReview(row.score, text, row.hasFullReviewText) :
+                    classifyFirstPassReview(row.score, text, row.hasFullReviewText);
                 if (decision === "excluded") return;
                 candidates.set(row.reviewNo, {
                     score: row.score, category, text, product: row.prodName,
-                    recommended: decision === "auto", automatic: decision === "auto"
+                    recommended: decision === "auto" || decision === "purchase",
+                    automatic: decision === "auto" || decision === "purchase",
+                    replyKind: decision === "purchase" ? "purchase" : "praise"
                 });
             }, "current-review");
             pages++;
@@ -2787,7 +2925,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     } else if (result.status === "PAGER_UNCONFIRMED") {
                         alert(`⚠️ ${statusMessages.PAGER_UNCONFIRMED}\n마지막 탐색에서 ${result.checkedPages}페이지, ${result.checkedReviews}건 확인\n누적 등록 확인 ${totalSuccess}건`);
                     } else if (totalSuccess > 0) {
-                        alert(`🎉 [베베숲 AI] [${getCategoryLabel(category)}] 자동 답글 등록 완료!\n\n총 ${totalSuccess}건의 칭찬 리뷰에 답글이 성공적으로 등록되었습니다.\n(1~2점 및 불만/비노출 리뷰는 안전하게 제외되었습니다.)`);
+                        alert(`🎉 [베베숲 AI] [${getCategoryLabel(category)}] 자동 답글 등록 완료!\n\n총 ${totalSuccess}건의 선별 리뷰에 답글이 등록되었습니다.\n(1~2점 및 불만/비노출 리뷰는 안전하게 제외되었습니다.)`);
                     } else {
                         alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했습니다. 마지막 페이지까지 답글 작성 가능한 리뷰가 없습니다.`);
                     }
