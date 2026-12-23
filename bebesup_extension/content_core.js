@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.24 (검수 목록으로 답글)
+                v2.8.25 (검수 목록 자동 실행)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -57,8 +57,8 @@
             </select>
 
             <select id="bebesup-run-mode" style="font-size:11px; padding:3px 7px; border-radius:15px; border:1.5px solid #00b050; color:#00692f; outline:none; font-weight:bold; background:#f0fdf4;">
-                <option value="AUTO_ALL" disabled>🚀 검수 목록 자동 등록·반복</option>
-                <option value="MANUAL_DRAFT" selected>👀 답글 작성 테스트 (등록 안 누름)</option>
+                <option value="AUTO_ALL" selected>🚀 검수 목록 자동 등록·반복</option>
+                <option value="MANUAL_DRAFT">👀 답글 미리보기 (등록 안 함)</option>
             </select>
 
             <button id="bebesup-reviewed-btn" type="button" title="검수한 리뷰 목록을 불러옵니다." style="background:#eef7ff; color:#17538a; border:1px solid #aacde8; padding:6px 10px; border-radius:20px; font-size:11px; white-space:nowrap;">
@@ -71,7 +71,7 @@
                 선별 테스트
             </button>
             <button id="bebesup-run-btn" style="background:#00b050; color:white; border:none; padding:6px 14px; border-radius:20px; font-size:11px; font-weight:bold; cursor:pointer; transition:all 0.2s; white-space:nowrap;">
-                ▶ 자동 실행 시작
+                검수 목록 선택
             </button>
 
             <!-- 📊 실시간 AI 분석 대시보드 버튼 -->
@@ -1616,7 +1616,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     const modeSelect = panel.querySelector("#bebesup-run-mode");
 
     function getIdleRunBtnText() {
-        return modeSelect.value === "AUTO_ALL" ? "▶ 자동 실행 시작" : "▶ 답글 작성 테스트";
+        if (modeSelect.value === "MANUAL_DRAFT") return "▶ 답글 미리보기";
+        return reviewedReviews?.size ? "▶ 검수 목록 자동 등록 시작" : "검수 목록 선택";
     }
 
     let preparingReply = false;
@@ -1674,8 +1675,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     function showReviewedListState() {
         reviewedBtn.textContent = reviewedReviews ? `검수 목록 ${reviewedReviews.size}건` : "검수 목록 불러오기";
         reviewedClear.hidden = !reviewedReviews;
-        modeSelect.querySelector('option[value="AUTO_ALL"]').disabled = !reviewedReviews;
-        if (!reviewedReviews) modeSelect.value = "MANUAL_DRAFT";
+        modeSelect.value = "AUTO_ALL";
         runBtn.innerText = getIdleRunBtnText();
     }
 
@@ -1700,7 +1700,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             showReviewedListState();
             const counts = { WIPES: 0, SKINCARE: 0, DETERGENT: 0 };
             for (const item of parsed.values()) counts[item.category]++;
-            alert(`검수 목록 ${parsed.size}건을 불러왔습니다.\n물티슈 ${counts.WIPES}건 · 스킨케어 ${counts.SKINCARE}건 · 세제 ${counts.DETERGENT}건\n상품군을 선택하고 실행하면 목록과 화면이 일치하는 리뷰만 처리합니다.`);
+            alert(`검수 목록 ${parsed.size}건을 불러왔습니다.\n물티슈 ${counts.WIPES}건 · 스킨케어 ${counts.SKINCARE}건 · 세제 ${counts.DETERGENT}건\n상품군을 선택한 다음 [검수 목록 자동 등록 시작]을 한 번 누르세요. 답글 등록과 다음 배치는 자동으로 진행됩니다.`);
         } catch (error) {
             alert(`검수 목록을 불러오지 못했습니다. ${error.message}`);
         } finally {
@@ -2197,6 +2197,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
 
         if (mode === "AUTO_ALL") {
+            if (!reviewedReviews?.size) {
+                reviewedFile.click();
+                return;
+            }
             await runAutoLoop(category);
             return;
         }
@@ -2208,7 +2212,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         try {
             const result = await findAndPrepareReplyBatch(category, { autoSubmit: false });
             if (result.status === "READY") {
-                runBtn.innerText = `✅ 답글 ${result.count}건 입력 완료`;
+                runBtn.innerText = `답글 ${result.count}건 미리보기 · 미등록`;
                 return;
             }
 
