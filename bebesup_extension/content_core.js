@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.32 (완료 건 선택 해제)
+                v2.8.33 (미등록 원인 구분)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -2039,7 +2039,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     // 단일 배치(50개) 처리 함수
     async function prepareReplyBatch(category, visited, options) {
-        const { autoSubmit = false, processedReviewNos = null, reviewedList = reviewedReviews, seenReviewedNos } = options;
+        const { autoSubmit = false, processedReviewNos = null, reviewedList = reviewedReviews, seenReviewedNos, skippedReviewed } = options;
         if (autoSubmit && !reviewedList?.size) return { status: "REVIEWED_LIST_REQUIRED" };
         const catLabel = getCategoryLabel(category);
         // 🌿 물티슈/전라인 전용 정성 공식 답글
@@ -2056,7 +2056,6 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const reviewInfo = findReviewTableInfo();
         if (reviewInfo.rows.length === 0) return { status: "WAIT" };
 
-        let mismatched = 0;
         const selectedReviewNumbers = new Set();
         const candidates = [];
         let firstReviewNo = "";
@@ -2070,29 +2069,33 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
             const detectedCategory = classifyProductCategory(prodName, optionInfo);
             const reviewed = reviewedList?.get(reviewNo);
-            if (reviewed?.category === category) seenReviewedNos?.add(reviewNo);
-            if (!detectedCategory || detectedCategory !== category) {
-                if (reviewed?.category === category) mismatched++;
-                return;
-            }
-            if (rowData.isHidden) {
-                if (reviewed?.category === category) mismatched++;
-                return;
-            }
-            if (reviewedList) {
-                if (!reviewed) return;
-                if (await getReviewedMismatch(rowData, reviewed, category)) {
-                    mismatched++;
+            if (reviewed?.category === category) {
+                seenReviewedNos?.add(reviewNo);
+                if (rowData.isReplyRegistered) {
+                    processedReviewNos?.add(reviewNo);
+                    skippedReviewed?.delete(reviewNo);
                     return;
                 }
-                if (rowData.isReplyRegistered) processedReviewNos?.add(reviewNo);
             }
             if (isAnswered || processedReviewNos?.has(reviewNo)) return;
-            if (!reviewedList && getReviewExclusion(score, reviewText, rowData.hasFullReviewText)) return;
-            if (!/^\d+$/.test(reviewNo) || (isGrid && !rowData.replyStatusKnown) || !checkbox || checkbox.disabled) {
-                if (reviewed?.category === category) mismatched++;
+
+            if (reviewedList) {
+                if (reviewed?.category !== category) return;
+                const mismatch = detectedCategory !== category ? "category" : await getReviewedMismatch(rowData, reviewed, category);
+                if (mismatch) {
+                    skippedReviewed?.set(reviewNo, mismatch);
+                    return;
+                }
+            } else if (detectedCategory !== category || rowData.isHidden ||
+                getReviewExclusion(score, reviewText, rowData.hasFullReviewText)) {
                 return;
             }
+
+            if (!/^\d+$/.test(reviewNo) || (isGrid && !rowData.replyStatusKnown) || !checkbox || checkbox.disabled) {
+                skippedReviewed?.set(reviewNo, "selection");
+                return;
+            }
+            skippedReviewed?.delete(reviewNo);
 
             candidates.push(reviewNo);
         });
@@ -2101,7 +2104,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         if (firstReviewNo && visited.has(firstReviewNo)) return { status: "PAGE_REPEAT" };
         if (firstReviewNo) visited.add(firstReviewNo);
-        if (batch.length === 0) return { status: "EMPTY", checked, mismatched, reviewInfo };
+        if (batch.length === 0) return { status: "EMPTY", checked, reviewInfo };
 
         const wanted = new Set(batch);
         await visitReviewPage(reviewInfo, async (row, checkbox) => {
@@ -2394,17 +2397,16 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const visited = new Set();
         let checkedPages = 0;
         let checkedReviews = 0;
-        let mismatched = 0;
         const seenReviewedNos = new Set();
+        const skippedReviewed = new Map();
         while (true) {
             if (options.shouldStop?.()) return { status: "STOPPED", checkedPages, checkedReviews };
-            const result = await prepareReplyBatch(category, visited, { ...options, seenReviewedNos });
+            const result = await prepareReplyBatch(category, visited, { ...options, seenReviewedNos, skippedReviewed });
             if (result.status !== "EMPTY") return result;
             checkedPages++;
             checkedReviews += result.checked;
-            mismatched += result.mismatched;
             const pager = getReviewPager(result.reviewInfo);
-            const summary = { checkedPages, checkedReviews, mismatched, seenReviewedNos, reviewInfo: result.reviewInfo };
+            const summary = { checkedPages, checkedReviews, seenReviewedNos, skippedReviewed, reviewInfo: result.reviewInfo };
             if (!pager) return { status: "PAGER_UNCONFIRMED", ...summary };
             if (!pager.next) return { status: "EMPTY", ...summary };
             if (!options.autoSubmit) {
@@ -2415,6 +2417,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     }
 
     const noReviewsMessage = "리뷰 목록을 찾지 못했습니다. 스마트스토어에서 리뷰를 검색해 주세요.";
+    const reviewSkipLabels = {
+        category: "상품군 불일치", display: "전시 상태 미확인", replyStatus: "답글 상태 미확인",
+        score: "평점 불일치", textUnavailable: "원문 미확인", textChanged: "검수 후 본문 변경", selection: "선택 불가"
+    };
 
     const statusMessages = {
         WAIT: noReviewsMessage,
@@ -2525,7 +2531,14 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                         const remaining = reviewedTotal - processedReviewNos.size;
                         const pendingInSearch = [...result.seenReviewedNos].filter(number => !processedReviewNos.has(number)).length;
                         const notSeen = Math.max(0, remaining - pendingInSearch);
-                        alert(`검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건\n마지막 탐색 ${result.checkedPages}페이지 · 검색 결과 ${result.checkedReviews}건\n미확인 ${remaining}건 중 이번 검색에서 확인되지 않은 리뷰 ${notSeen}건 · 검색에 있었지만 처리하지 못한 리뷰 ${pendingInSearch}건${pagerReason}`);
+                        const skipCounts = new Map();
+                        for (const [number, reason] of result.skippedReviewed) {
+                            if (processedReviewNos.has(number)) continue;
+                            skipCounts.set(reason, (skipCounts.get(reason) || 0) + 1);
+                        }
+                        const reasons = [...skipCounts].map(([reason, count]) => `${reviewSkipLabels[reason]} ${count}건`).join(" · ");
+                        const scopeHint = notSeen ? "\n검색 기간, 상품 필터, 답글 여부(전체)를 확인해 주세요." : "";
+                        alert(`검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건\n마지막 탐색 ${result.checkedPages}페이지 · 검색 결과 ${result.checkedReviews}건\n미확인 ${remaining}건 중 이번 검색에서 확인되지 않은 리뷰 ${notSeen}건 · 검색에 있었지만 처리하지 못한 리뷰 ${pendingInSearch}건${reasons ? "\n처리하지 못한 사유 — " + reasons : ""}${pagerReason}${scopeHint}`);
                     } else if (result.status === "PAGER_UNCONFIRMED") {
                         alert(`⚠️ ${statusMessages.PAGER_UNCONFIRMED}\n마지막 탐색에서 ${result.checkedPages}페이지, ${result.checkedReviews}건 확인\n누적 등록 확인 ${totalSuccess}건`);
                     } else if (totalSuccess > 0) {
