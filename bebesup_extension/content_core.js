@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.22 (리뷰 목록 스크롤 재시도)
+                v2.8.24 (검수 목록으로 답글)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -57,9 +57,15 @@
             </select>
 
             <select id="bebesup-run-mode" style="font-size:11px; padding:3px 7px; border-radius:15px; border:1.5px solid #00b050; color:#00692f; outline:none; font-weight:bold; background:#f0fdf4;">
-                <option value="AUTO_ALL" selected>🚀 전자동 연속 실행 (자동 등록·반복)</option>
-                <option value="MANUAL_DRAFT">👀 답글 작성 테스트 (등록 안 누름)</option>
+                <option value="AUTO_ALL" disabled>🚀 검수 목록 자동 등록·반복</option>
+                <option value="MANUAL_DRAFT" selected>👀 답글 작성 테스트 (등록 안 누름)</option>
             </select>
+
+            <button id="bebesup-reviewed-btn" type="button" title="검수한 리뷰 목록을 불러옵니다." style="background:#eef7ff; color:#17538a; border:1px solid #aacde8; padding:6px 10px; border-radius:20px; font-size:11px; white-space:nowrap;">
+                검수 목록 불러오기
+            </button>
+            <button id="bebesup-reviewed-clear" type="button" hidden title="검수 목록을 해제하고 일반 선별로 돌아갑니다.">해제</button>
+            <input id="bebesup-reviewed-file" type="file" accept=".json,application/json" hidden>
 
             <button id="bebesup-test-btn" type="button" style="background:#fff8e1; color:#9a3700; border:1px solid #f0a447; padding:6px 12px; border-radius:20px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">
                 선별 테스트
@@ -280,17 +286,23 @@
         const productLink = productCell?.querySelector("a");
         const reviewButton = contentCell?.querySelector("button");
         const prodName = productLink?.getAttribute("title") || read(productLink) || read(productCell);
-        const reviewText = reviewButton?.getAttribute("title") ||
-            reviewButton?.getAttribute("aria-label") || read(reviewButton) || read(contentCell);
+        const displayedReviewText = read(reviewButton) || read(contentCell);
+        const reviewTitle = (reviewButton?.getAttribute("title") || "").trim();
+        const reviewText = reviewTitle || reviewButton?.getAttribute("aria-label") || displayedReviewText;
+        const hasFullReviewText = reviewTitle.length > displayedReviewText.length &&
+            Boolean(displayedReviewText) && reviewTitle.startsWith(displayedReviewText.replace(/(?:\.{3,}|…+)$/u, "").trimEnd());
         const replyStatus = read(cell("답글여부")).replace(/\s+/g, "");
+        const displayStatus = read(cell("전시상태"));
         return {
             reviewNo: /^\d+$/.test(reviewNo) ? reviewNo : "",
-            score, prodName, reviewText,
-            isHidden: /블라인드|비노출/.test(read(cell("전시상태"))),
+            score, prodName, reviewText, hasFullReviewText,
+            isHidden: /블라인드|비노출/.test(displayStatus),
+            isNormalDisplay: displayStatus === "정상",
             author: read(cell("등록자")),
             date: read(cell("리뷰등록일")),
             optionInfo: read(cell("옵션", "옵션명")),
             isAnswered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
+            isReplyRegistered: /^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus),
             replyStatusKnown: /^(?:N|Y|(?:답글)?미등록|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus)
         };
     }
@@ -1108,6 +1120,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const score = extractReviewScore(rawItem, tr, null, scoreColIdx);
 
         // 6. 이미 답글완료 여부(isAnswered) 판별
+        const replyStatus = (tds[replyColIdx]?.innerText || "").replace(/\s+/g, "");
+        const replyStatusKnown = /^(?:N|Y|(?:답글)?미등록|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus);
         let isAnswered = false;
         if (rawItem) {
             if (rawItem.answered === true || rawItem.isAnswered === true || rawItem.hasReply === true || rawItem.replyRegistrationDate) {
@@ -1121,9 +1135,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             });
             if (hasAnsweredBtn) isAnswered = true;
         }
-        if (!isAnswered && replyColIdx >= 0 && tds[replyColIdx]) {
-            const rTxt = (tds[replyColIdx].innerText || "").trim();
-            if (/^(?:Y|답글?완료|답변완료|등록완료|등록)$/i.test(rTxt.replace(/\s+/g, ""))) {
+        if (!isAnswered && replyStatusKnown) {
+            if (/^(?:Y|답글(?:등록|완료)|답변완료|등록(?:완료)?)$/i.test(replyStatus)) {
                 isAnswered = true;
             }
         }
@@ -1138,7 +1151,16 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             reviewText,
             score,
             isHidden: /블라인드|비노출/.test(tds[displayColIdx]?.textContent || ""),
+            isNormalDisplay: (tds[displayColIdx]?.textContent || "").trim() === "정상",
             isAnswered,
+            replyStatusKnown,
+            isReplyRegistered: replyStatusKnown && !/^(?:N|(?:답글)?미등록)$/i.test(replyStatus),
+            hasFullReviewText: Boolean(rawItem && reviewText && [
+                rawItem, rawItem.review, rawItem.productOrderReview
+            ].some(item => item && [
+                "reviewContent", "content", "reviewBody", "reviewText", "contents",
+                "comment", "detailContent", "productReviewContent"
+            ].some(field => typeof item[field] === "string" && item[field].trim() === reviewText))),
             rawItem,
             rowText
         };
@@ -1406,7 +1428,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         "베베숲 프리미어 70매 캡 10팩",
         "베베숲 센시티브 36매 슬림 캡 12팩",
         "베베숲 라이트 80매 캡 20팩",
-        "베베숲 시그니처 위드 블루 70매 캡 5팩+5팩"
+        "베베숲 시그니처 위드 블루 70매 캡 5팩+5팩",
+        "베베숲 시그니처 블루 70매 리필 10팩_"
     ].map(name => name.replace(/\s+/g, "")));
 
     function classifyProductCategory(prodName, optionInfo = "") {
@@ -1475,15 +1498,18 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         "재구매는 안", "재구매 안", "재구매 의사 없", "다시 안", "효과 없", "효과가 없", "효과는 없", "효과 못", "효과가 안"
     ];
 
-    function getReviewExclusion(score, reviewText) {
+    function getReviewExclusion(score, reviewText, hasFullReviewText = false) {
         if (score === 1 || score === 2) return "lowScore";
-        if (![3, 4, 5].includes(score) || !reviewText || /(?:\.{3}|…)$/u.test(reviewText)) return "unreadable";
+        if (![3, 4, 5].includes(score) || !reviewText || (!hasFullReviewText && /(?:\.{3}|…)$/u.test(reviewText))) return "unreadable";
 
         const text = reviewText.replace(/\s+/g, " ");
-        const issueText = getReviewIssueText(text);
+        const issueText = getReviewIssueText(text).replace(
+            /(?:누락(?:이나|과|도|이)?\s*(?:파손|터짐)|파손|터짐)(?:도|이)?\s*(?:없이|없어서)(?=[\s.!?,。]|$)|얼룩(?:을|도)?\s*잘\s*닦(?:여요|입니다|습니다)|포장지(?:도|가|는)?\s*(?:산뜻하고|산뜻해|고급스럽고|고급지고|예뻐요)|스티커\s*문구(?:도|가|는)?\s*(?:너무\s*)?(?:마음|맘)에\s*들(?:어요|었습니다)|뒤집어\s*(?:보관해요|보관합니다|놓아요)(?=[\s.!?,。ㅎㅋ]|$)/gu,
+            " "
+        );
         if (/불편해|힘(?:이)?\s*많이\s*들|장수[^.!?。]{0,12}늘(?:려|릴)|(?:좀\s*|생각보다\s*)얇(?:았|은데|지만)|크기(?:가|는)?\s*(?:더\s*)?작|비싸지만|가격(?:은|이)?\s*(?:좀\s*)?부담|얇은\s*편입니다|물이\s*점점\s*많|속은\s*기분/u.test(issueText)) return "complaint";
         if (getSpecificComplaint(issueText) || badWords.some(word => issueText.includes(word))) return "complaint";
-        if (/얇은\s*편이고|얇긴\s*한데|향이\s*좀\s*있|향이[^.!?。]{0,18}무향이\s*좋|캡\s*없는\s*상품(?:도|이)?\s*나왔으면|가격이\s*부담/u.test(issueText)) return "complaint";
+        if (/얇은\s*편이고|얇긴\s*한데|향이\s*좀\s*있|향이[^.!?。]{0,18}무향이\s*좋|캡\s*없는\s*상품(?:도|이)?\s*나왔으면|가격이\s*부담|가격대(?:가|는)?\s*(?:(?:좀|너무)\s*)?비(?:싸|싼|쌉)|가격대(?:는|가)\s*있(?:지만|긴\s*해)|찾아서\s*사(?:는\s*게|기가)\s*어렵/u.test(issueText)) return "complaint";
         if (/만족스럽지|만족하지\s*않|불만족|좋지는?\s*않|좋지\s*못|추천하지\s*않|추천\s*안|(?:마음|맘)에\s*(?:안\s*들|들지\s*않)|기대\s*(?:이하|만큼은?\s*아니)|(?:뽑기|꺼내기|쓰기|사용하기)(?:가|는)?\s*(?:힘들|어렵|불편)|(?:배송|택배|도착)[^.!?。]{0,35}(?:(?:며칠|몇\s*주|일주일|[3-9]\s*일)(?:이나|씩)?\s*기다|너무\s*오래\s*걸)/u.test(text)) {
             return "complaint";
         }
@@ -1496,6 +1522,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (score >= 4 && /마르지\s*않(?:고|아서)[^.!?。]{0,12}편해요/u.test(text)) return null;
         if (score >= 4 && /(?:마음|맘)에\s*드(?:니|네요)|(?:마음|맘)에\s*듭니다|좋아용|조아요|좋어요|좋아해요|추천드려|향(?:이|도)?\s*(?:(?:넘|너무|정말|매우)\s*)?좋아서|(?:쓰기|사용하기|다니기|뽑혀서)\s*편(?:한|해요)|계속\s*(?:사용|쓰)|늘\s*사용|(?:몇|\d+)\s*년째[^.!?。]{0,18}(?:쓰|사용)|애용|필수[템품탬]|다시\s*주문|매번\s*(?:주문|쓰)|다음에\s*또\s*이용|가성비[^.!?。]{0,15}이만한게\s*없|좋은\s*물티슈/u.test(text)) return null;
         if (score >= 4 && /굿|재구매|늘\s*쓰|항상\s*(?:쓰|사|구매)|꾸준히\s*(?:쓰|사용|구매)|믿고\s*(?:쓰|사|구매)|또\s*(?:살|시킬|구매|주문)|계속\s*구매|이것만\s*사용|(?:베베숲만|이거만)\s*써|자주\s*사는|결국\s*여기로\s*돌아|쟁여템|배송(?:이|도)?\s*(?:(?:엄청|진짜|정말|너무)\s*)?(?:빠르|빨라)|빠른\s*배송\s*감사|좋은\s*(?:상품|제품|사이즈)|제품도\s*좋|좋으네요|좋아여|좋[다아]\s*하시|좋아하세요|좋다고\s*하네|(?:패키지|디자인)(?:가|이)?\s*(?:참\s*)?(?:이쁘|예쁘)|마음이\s*편|(?:마음|맘)에\s*드네|도톰하고|두께도\s*(?:도톰|적당|괜찮)|두껍고\s*쓸만|(?:가성비|가격\s*대비)\s*(?:좋|괜찮)|가격(?:도|이)?\s*저렴|잘\s*맞아요|잘\s*샀|편리해요|편합니다|편하고|들고\s*다니기\s*딱|휴대용으로\s*딱|촉촉하게\s*(?:잘|해)|튼튼해요|최신\s*제조\s*상품[^.!?。]{0,35}넉넉하게/u.test(text)) return null;
+        if (score >= 4 && /(?:베베숲\s*만|이\s*제품\s*만|이것\s*만|이거\s*만)\s*(?:꾸준히\s*|주문해서\s*)?(?:사용(?:해|합|했|중)|씁니다|써요|썼|쓰(?:고|구|게))|꾸준히\s*써\s*오|(?:\d+\s*번째|두\s*번째)\s*(?:구입|구매)\s*중|항상\s*쟁여\s*두|도톰(?:해요|하니)|촉감(?:이|도)?\s*(?:무척\s*)?좋/u.test(text)) return null;
         return "notPraise";
     }
 
@@ -1595,6 +1622,92 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     let preparingReply = false;
     let isAutoLoopRunning = false;
 
+    const reviewedBtn = panel.querySelector("#bebesup-reviewed-btn");
+    const reviewedClear = panel.querySelector("#bebesup-reviewed-clear");
+    const reviewedFile = panel.querySelector("#bebesup-reviewed-file");
+    let reviewedReviews = null;
+    let loadingReviewedFile = false;
+
+    function normalizeReviewedText(value) {
+        const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ", hearts: "♥", lsquo: "‘", rsquo: "’", hellip: "…" };
+        return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/giu, (match, entity) => {
+            if (Object.hasOwn(entities, entity)) return entities[entity];
+            if (!entity.startsWith("#")) return match;
+            const hex = entity[1]?.toLowerCase() === "x";
+            const code = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+            return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+        }).normalize("NFC").replace(/\s+/gu, " ").trim();
+    }
+
+    function parseReviewedList(rawText) {
+        const input = JSON.parse(rawText.replace(/^\uFEFF/u, ""));
+        if (input?.format !== "bebesup-reviewed-v1" || !Array.isArray(input.reviews) ||
+            input.reviews.length === 0 || input.reviews.length > 10000) {
+            throw new Error("베베숲 검수 목록 JSON 형식이 아닙니다.");
+        }
+
+        const reviews = new Map();
+        for (const item of input.reviews) {
+            if (!item || typeof item.reviewNo !== "string" || !/^\d{8,20}$/u.test(item.reviewNo) ||
+                reviews.has(item.reviewNo) || (item.score !== 4 && item.score !== 5) ||
+                !["WIPES", "SKINCARE", "DETERGENT"].includes(item.category) ||
+                typeof item.text !== "string" || !item.text.trim() || item.text.length > 20000) {
+                throw new Error("중복된 리뷰 번호 또는 유효하지 않은 검수 항목이 있습니다.");
+            }
+            const text = normalizeReviewedText(item.text);
+            if (!text) throw new Error("본문이 비어 있는 검수 항목이 있습니다.");
+            reviews.set(item.reviewNo, { score: item.score, category: item.category, text });
+        }
+        return reviews;
+    }
+
+    function matchesReviewedReview(row, reviewed, category) {
+        if (!reviewed || !row.isNormalDisplay || row.isHidden || !row.replyStatusKnown ||
+            row.score !== reviewed.score || reviewed.category !== category ||
+            typeof row.reviewText !== "string" || !row.reviewText) return false;
+
+        // 작성자가 말줄임표를 쓴 경우라도 화면에 전체 본문이 있는지 확인한다.
+        if (!row.hasFullReviewText && /(?:\.{3}|…)$/u.test(normalizeReviewedText(row.reviewText))) return false;
+        return normalizeReviewedText(row.reviewText) === reviewed.text;
+    }
+
+    function showReviewedListState() {
+        reviewedBtn.textContent = reviewedReviews ? `검수 목록 ${reviewedReviews.size}건` : "검수 목록 불러오기";
+        reviewedClear.hidden = !reviewedReviews;
+        modeSelect.querySelector('option[value="AUTO_ALL"]').disabled = !reviewedReviews;
+        if (!reviewedReviews) modeSelect.value = "MANUAL_DRAFT";
+        runBtn.innerText = getIdleRunBtnText();
+    }
+
+    reviewedBtn.onclick = () => {
+        if (!preparingReply && !isAutoLoopRunning && !loadingReviewedFile) reviewedFile.click();
+    };
+    reviewedClear.onclick = () => {
+        if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
+        reviewedReviews = null;
+        showReviewedListState();
+    };
+    reviewedFile.onchange = async () => {
+        const file = reviewedFile.files?.[0];
+        reviewedFile.value = "";
+        if (!file || preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
+        loadingReviewedFile = true;
+        try {
+            if (file.size > 12_000_000) throw new Error("검수 목록이 너무 큽니다.");
+            const parsed = parseReviewedList(await file.text());
+            if (preparingReply || isAutoLoopRunning) return;
+            reviewedReviews = parsed;
+            showReviewedListState();
+            const counts = { WIPES: 0, SKINCARE: 0, DETERGENT: 0 };
+            for (const item of parsed.values()) counts[item.category]++;
+            alert(`검수 목록 ${parsed.size}건을 불러왔습니다.\n물티슈 ${counts.WIPES}건 · 스킨케어 ${counts.SKINCARE}건 · 세제 ${counts.DETERGENT}건\n상품군을 선택하고 실행하면 목록과 화면이 일치하는 리뷰만 처리합니다.`);
+        } catch (error) {
+            alert(`검수 목록을 불러오지 못했습니다. ${error.message}`);
+        } finally {
+            loadingReviewedFile = false;
+        }
+    };
+
     modeSelect.onchange = () => {
         if (!preparingReply && !isAutoLoopRunning) {
             runBtn.innerText = getIdleRunBtnText();
@@ -1646,7 +1759,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     }
 
     // 답글 작성 모달의 [등록] 버튼 클릭 및 확인(Confirm) 팝업 자동 승인
-    async function submitReplyModal(modalInfo, selectedCount) {
+    async function submitReplyModal(modalInfo) {
         const { modal, doc } = modalInfo;
         await sleep(500);
 
@@ -1700,7 +1813,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (!stillOpen) {
                 await sleep(500);
                 if (alreadyAnsweredWarn) return { status: "ALREADY_ANSWERED_WARN" };
-                return { status: "REGISTERED", count: selectedCount };
+                return { status: "SUBMITTED" };
             }
         }
 
@@ -1717,7 +1830,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     // 단일 배치(50개) 처리 함수
     async function prepareReplyBatch(category, testOnly = false, visited = new Set(), options = {}) {
-        const { autoSubmit = false, processedReviewNos = null } = options;
+        const { autoSubmit = false, processedReviewNos = null, reviewedList = reviewedReviews } = options;
+        if (autoSubmit && !reviewedList?.size) return { status: "REVIEWED_LIST_REQUIRED" };
         const catLabel = getCategoryLabel(category);
         // 🌿 물티슈/전라인 전용 정성 공식 답글
         let replyMsg = "안녕하세요. 베베숲입니다. 소중한 리뷰 감사드립니다.\n언제나 아기 피부에 닿는 만큼 더욱 순하고 도톰하게 정성을 담겠습니다.\n궁금한 점이 생기시면 언제든 편하게 말씀해 주세요😊\n앞으로도 만족스러운 경험을 드릴 수 있도록 노력하겠습니다💚";
@@ -1736,6 +1850,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         let otherCategory = 0;
         let unknownCategory = 0;
         const excluded = { answered: 0, hidden: 0, lowScore: 0, complaint: 0, notPraise: 0, unreadable: 0 };
+        let outsideReviewedList = 0;
+        let reviewedMismatch = 0;
         const selectedReviewNumbers = new Set();
         const candidates = [];
         let firstReviewNo = "";
@@ -1760,11 +1876,23 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 excluded.hidden++;
                 return;
             }
-            if (isAnswered || (processedReviewNos && reviewNo && processedReviewNos.has(reviewNo))) {
+            if (reviewedList) {
+                const reviewed = reviewedList.get(reviewNo);
+                if (!reviewed) {
+                    outsideReviewedList++;
+                    return;
+                }
+                if (!matchesReviewedReview(rowData, reviewed, category)) {
+                    reviewedMismatch++;
+                    return;
+                }
+                if (rowData.isReplyRegistered) processedReviewNos?.add(reviewNo);
+            }
+            if (isAnswered || processedReviewNos?.has(reviewNo)) {
                 excluded.answered++;
                 return;
             }
-            const reason = getReviewExclusion(score, reviewText);
+            const reason = reviewedList ? null : getReviewExclusion(score, reviewText, rowData.hasFullReviewText);
             if (reason) {
                 excluded[reason]++;
                 return;
@@ -1780,7 +1908,8 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const batch = candidates.slice(0, BATCH_TARGET_LIMIT);
         const summary = {
             checked, eligible: candidates.length, batchSize: batch.length,
-            excluded, otherCategory, unknownCategory, reviewInfo
+            excluded, otherCategory, unknownCategory, reviewInfo,
+            reviewedMode: Boolean(reviewedList), outsideReviewedList, reviewedMismatch
         };
         if (testOnly) return { status: "TESTED", ...summary };
         if (firstReviewNo && visited.has(firstReviewNo)) return { status: "PAGE_REPEAT" };
@@ -1793,7 +1922,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             const eligible = wanted.has(row.reviewNo) && !row.isHidden && !row.isAnswered &&
                 !(processedReviewNos && processedReviewNos.has(row.reviewNo)) &&
                 classifyProductCategory(row.prodName, row.optionInfo) === category &&
-                getReviewExclusion(row.score, row.reviewText) === null && (!isGrid || row.replyStatusKnown);
+                (reviewedList ? matchesReviewedReview(row, reviewedList.get(row.reviewNo), category) :
+                    getReviewExclusion(row.score, row.reviewText, row.hasFullReviewText) === null &&
+                    (!isGrid || row.replyStatusKnown));
             if (checkbox.checked !== eligible) checkbox.click();
             if (checkbox.checked && eligible) selectedReviewNumbers.add(row.reviewNo);
         }, "select");
@@ -1843,11 +1974,30 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             return { status: "READY", count: selectedCount };
         }
 
-        const submitResult = await submitReplyModal(modalInfo, selectedCount);
-        if (submitResult.status === "REGISTERED" && processedReviewNos) {
-            for (const num of selectedReviewNumbers) processedReviewNos.add(num);
+        if (options.shouldStop?.()) return { status: "STOPPED" };
+        const submitResult = await submitReplyModal(modalInfo);
+        if (submitResult.status !== "SUBMITTED") return { ...submitResult, reviewInfo };
+
+        const confirmedReviewNumbers = await confirmRegisteredReviews(selectedReviewNumbers);
+        for (const num of confirmedReviewNumbers) processedReviewNos?.add(num);
+        const count = confirmedReviewNumbers.size;
+        const status = count === selectedCount ? "REGISTERED" : "REGISTRATION_UNCONFIRMED";
+        return { status, count, selectedCount, reviewInfo };
+    }
+
+    async function confirmRegisteredReviews(selectedReviewNumbers) {
+        const confirmed = new Set();
+        try {
+            const currentInfo = findReviewTableInfo();
+            await visitReviewPage(currentInfo, row => {
+                if (selectedReviewNumbers.has(row.reviewNo) && row.isReplyRegistered) {
+                    confirmed.add(row.reviewNo);
+                }
+            }, "registration");
+        } catch (error) {
+            console.warn("[베베숲 AI] 답글 등록 결과 확인 실패", error);
         }
-        return { ...submitResult, reviewInfo };
+        return confirmed;
     }
 
     async function findAndPrepareReplyBatch(category, options = {}) {
@@ -1885,6 +2035,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             `  본문·평점·답글 상태 또는 선택 정보 미확인 ${result.excluded.unreadable}건`,
             `다른 상품군: ${result.otherCategory}건 · 상품군 미확인: ${result.unknownCategory}건`
         ];
+        if (result.reviewedMode) {
+            lines.push(`검수 목록 밖 ${result.outsideReviewedList}건 · 검수 목록과 화면 정보 불일치 ${result.reviewedMismatch}건`);
+        }
         if (result.eligible > result.batchSize) {
             lines.push(`이번 작성창에 선택: ${result.batchSize}건 · 다음 배치: ${result.eligible - result.batchSize}건`);
         }
@@ -1892,7 +2045,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     }
 
     testBtn.onclick = async () => {
-        if (preparingReply || isAutoLoopRunning) return;
+        if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
         preparingReply = true;
         testBtn.disabled = true;
         testBtn.innerText = "페이지 검사 중...";
@@ -1912,6 +2065,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     const statusMessages = {
         WAIT: noReviewsMessage,
+        REVIEWED_LIST_REQUIRED: "자동 등록하려면 검수 목록을 먼저 불러오세요.",
         PAGE_REPEAT: "같은 리뷰 페이지가 다시 표시되어 탐색을 중단했습니다.",
         PAGE_CHANGE_FAILED: "다음 페이지의 리뷰가 표시되는지 확인하지 못했습니다.",
         SELECTION_FAILED: "답글 대상 리뷰 전체를 선택하지 못해 작성창을 열지 않았습니다.",
@@ -1919,12 +2073,20 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         NO_REPLY_FIELD: "일괄 답글 창의 두 번째 입력칸을 확인하지 못했습니다.",
         REVIEW_NUMBER_MISMATCH: "선택한 리뷰와 답글 창에 표시된 리뷰 글번호가 일치하지 않아 중단했습니다.",
         NO_SUBMIT_BUTTON: "답글 작성 창에서 [등록] 버튼을 찾지 못해 안전 중단했습니다.",
-        SUBMIT_NOT_CLOSED: "답글 [등록] 클릭 후 창이 닫히지 않아 안전 중단했습니다. 화면을 확인해 주세요."
+        SUBMIT_NOT_CLOSED: "답글 [등록] 클릭 후 창이 닫히지 않아 안전 중단했습니다. 화면을 확인해 주세요.",
+        PAGER_UNCONFIRMED: "다음 페이지 버튼을 확인하지 못해 전체 탐색을 마치지 못했습니다."
     };
 
     async function runAutoLoop(category) {
+        if (!reviewedReviews?.size) {
+            alert(statusMessages.REVIEWED_LIST_REQUIRED);
+            return;
+        }
         isAutoLoopRunning = true;
+        preparingReply = true;
         const processedReviewNos = new Set();
+        const reviewedList = reviewedReviews;
+        const reviewedTotal = reviewedList ? [...reviewedList.values()].filter(item => item.category === category).length : 0;
         let totalSuccess = 0;
         let recheckedAfterSearch = false;
 
@@ -1941,20 +2103,33 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 const result = await findAndPrepareReplyBatch(category, {
                     autoSubmit: true,
                     processedReviewNos,
+                    reviewedList,
                     shouldStop: () => !isAutoLoopRunning
                 });
 
+                if (result.status === "REGISTERED" || result.status === "REGISTRATION_UNCONFIRMED") {
+                    totalSuccess += result.count;
+                }
                 if (result.status === "STOPPED" || !isAutoLoopRunning) {
                     alert(`⏹ 자동 실행이 중지되었습니다.\n(현재까지 총 ${totalSuccess}건 답글 등록 완료)`);
                     return;
                 }
 
+                if (reviewedList && processedReviewNos.size === reviewedTotal &&
+                    (result.status === "REGISTERED" || result.status === "EMPTY" || result.status === "PAGER_UNCONFIRMED")) {
+                    alert(`검수 목록 ${reviewedTotal}건 확인 완료\n이번 실행 등록 확인 ${totalSuccess}건 · 기존 등록 ${reviewedTotal - totalSuccess}건`);
+                    return;
+                }
                 if (result.status === "REGISTERED") {
-                    totalSuccess += result.count;
                     recheckedAfterSearch = false;
                     runBtn.innerText = `⏹ 자동실행 중지 (누적 ${totalSuccess}건)`;
                     await sleep(1800);
                     continue;
+                }
+
+                if (result.status === "REGISTRATION_UNCONFIRMED") {
+                    alert(`⚠️ 답글 등록 결과를 모두 확인하지 못해 자동 실행을 중단했습니다.\n이번 배치 ${result.selectedCount}건 중 등록 확인 ${result.count}건\n누적 등록 확인 ${totalSuccess}건\n재실행 전에 스마트스토어 목록의 답글 여부를 확인해 주세요.`);
+                    return;
                 }
 
                 if (result.status === "ALREADY_ANSWERED_WARN") {
@@ -1975,10 +2150,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                         }
                     }
 
-                    if (totalSuccess > 0) {
-                        alert(`🎉 [베베숲 AI] [${getCategoryLabel(category)}] 자동 답글 등록 완료!\n\n총 ${totalSuccess}건의 칭찬 리뷰에 답글이 성공적으로 등록되었습니다.\n(1~2점 및 불만/비노출 리뷰는 안전하게 제외되었습니다.)`);
+                    if (reviewedList) {
+                        const pagerReason = result.status === "PAGER_UNCONFIRMED" ? "\n다음 페이지 버튼을 확인하지 못했습니다." : "";
+                        alert(`검수 목록 ${reviewedTotal}건 중 이번 실행 등록 확인 ${totalSuccess}건\n기존 등록 ${processedReviewNos.size - totalSuccess}건 · 미확인 ${reviewedTotal - processedReviewNos.size}건${pagerReason}`);
                     } else if (result.status === "PAGER_UNCONFIRMED") {
-                        alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했지만 작성 대상이 없었습니다. 다음 페이지 버튼을 확인하지 못했습니다.`);
+                        alert(`⚠️ ${statusMessages.PAGER_UNCONFIRMED}\n마지막 탐색에서 ${result.checkedPages}페이지, ${result.checkedReviews}건 확인\n누적 등록 확인 ${totalSuccess}건`);
+                    } else if (totalSuccess > 0) {
+                        alert(`🎉 [베베숲 AI] [${getCategoryLabel(category)}] 자동 답글 등록 완료!\n\n총 ${totalSuccess}건의 칭찬 리뷰에 답글이 성공적으로 등록되었습니다.\n(1~2점 및 불만/비노출 리뷰는 안전하게 제외되었습니다.)`);
                     } else {
                         alert(`${result.checkedPages}페이지에서 ${result.checkedReviews}건을 검사했습니다. 마지막 페이지까지 답글 작성 가능한 리뷰가 없습니다.`);
                     }
@@ -1992,6 +2170,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             alert(`⚠️ 자동 실행 중 오류가 발생했습니다 (누적 ${totalSuccess}건 완료): ${error.message}`);
         } finally {
             isAutoLoopRunning = false;
+            preparingReply = false;
             panel.style.border = "2px solid #00b050";
             runBtn.style.background = "#00b050";
             runBtn.innerText = getIdleRunBtnText();
@@ -2008,10 +2187,14 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             runBtn.innerText = "⏳ 현재 배치 후 중지 중...";
             return;
         }
-        if (preparingReply || findReplyModalInfo(document)) return;
+        if (preparingReply || loadingReviewedFile || findReplyModalInfo(document)) return;
 
         const category = catSelect.value;
         const mode = modeSelect.value;
+        if (reviewedReviews && ![...reviewedReviews.values()].some(item => item.category === category)) {
+            alert("이 상품군에 검수한 리뷰가 없습니다.");
+            return;
+        }
 
         if (mode === "AUTO_ALL") {
             await runAutoLoop(category);
