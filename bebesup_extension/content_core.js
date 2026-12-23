@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.27 (검수 목록 선별·페이지 확인)
+                v2.8.28 (검수 목록 기억)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -206,7 +206,7 @@
         const globalList = isGrid ? [] : getGlobalReviewList(info.doc);
         const rawGrid = isGrid ? readGridSnapshot(info.table) : null;
         const tableColumns = isGrid ? null : resolveTableColIndexes(info.table);
-        const readRows = () => {
+        const readRows = async () => {
             if (!info.table?.isConnected) throw new Error("리뷰 목록이 바뀌었습니다. 검색 결과가 표시되면 다시 실행해 주세요.");
             const partsByRow = isGrid ? getRenderedGridRows(info.table) : null;
             const rows = partsByRow ? [...partsByRow.keys()] : info.rows;
@@ -216,13 +216,14 @@
                 const data = isGrid ? extractRenderedGridReview({ ...info, partsByRow, rawGrid }, row) :
                     extractSmartStoreRowData(row, tableColumns, globalList);
                 seen.add(key);
-                visit(data, row.querySelector("input[type='checkbox']"));
+                const pending = visit(data, row.querySelector("input[type='checkbox']"));
+                if (pending) await pending;
             }
         };
         const viewport = isGrid && [...info.table.querySelectorAll(".ag-body-viewport, .ag-body-vertical-scroll-viewport")]
             .find(el => el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1);
         if (!viewport) {
-            readRows();
+            await readRows();
             return seen.size;
         }
 
@@ -236,7 +237,7 @@
             if (viewport.scrollTop > 1) throw new Error("리뷰 목록의 시작 위치로 이동하지 못했습니다.");
 
             while (true) {
-                readRows();
+                await readRows();
                 const top = viewport.scrollTop;
                 const bottom = viewport.scrollHeight - viewport.clientHeight;
                 if (top >= bottom - 1) break;
@@ -1744,6 +1745,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     let reviewedReviews = null;
     let loadingReviewedFile = false;
     let inspectAfterFileLoad = false;
+    let rememberedReviewedList = false;
+    const reviewedStorageKey = "bebesup.reviewed-list.fingerprints.v1";
+    const reviewedTextEncoder = new TextEncoder();
 
     function normalizeReviewedText(value) {
         const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ", hearts: "♥", lsquo: "‘", rsquo: "’", hellip: "…" };
@@ -1778,22 +1782,54 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         return reviews;
     }
 
-    function getReviewedMismatch(row, reviewed, category) {
+    async function getReviewedFingerprint(text) {
+        const digest = await crypto.subtle.digest("SHA-256", reviewedTextEncoder.encode(text));
+        return new Uint8Array(digest).reduce((hex, value) =>
+            hex + value.toString(16).padStart(2, "0"), "");
+    }
+
+    function restoreReviewedList(storage = localStorage) {
+        const input = JSON.parse(storage.getItem(reviewedStorageKey) || "null");
+        if (input?.version !== 1 || !Array.isArray(input.reviews) ||
+            input.reviews.length === 0 || input.reviews.length > 10000 || !globalThis.crypto?.subtle) return null;
+        const reviews = new Map();
+        for (const entry of input.reviews) {
+            if (!Array.isArray(entry) || entry.length !== 4) return null;
+            const [reviewNo, score, category, fingerprint] = entry;
+            if (typeof reviewNo !== "string" || !/^\d{8,20}$/u.test(reviewNo) || reviews.has(reviewNo) ||
+                (score !== 4 && score !== 5) || !["WIPES", "SKINCARE", "DETERGENT"].includes(category) ||
+                typeof fingerprint !== "string" || !/^[\da-f]{64}$/u.test(fingerprint)) return null;
+            reviews.set(reviewNo, { score, category, fingerprint });
+        }
+        return reviews;
+    }
+
+    async function rememberReviewedList(reviews, storage = localStorage) {
+        const entries = await Promise.all([...reviews].map(async ([number, item]) =>
+            [number, item.score, item.category, await getReviewedFingerprint(item.text)]));
+        storage.setItem(reviewedStorageKey, JSON.stringify({ version: 1, reviews: entries }));
+    }
+
+    async function getReviewedMismatch(row, reviewed, category) {
         if (!reviewed || reviewed.category !== category) return "category";
         if (!row.isNormalDisplay || row.isHidden) return "display";
         if (!row.replyStatusKnown) return "replyStatus";
         if (row.score !== reviewed.score) return "score";
         const text = normalizeReviewedText(row.reviewText || "");
         if (!text || (!row.hasFullReviewText && /(?:\.{3}|…)$/u.test(text))) return "textUnavailable";
-        if (text !== reviewed.text) {
+        if (reviewed.text !== undefined) {
+            if (text === reviewed.text) return null;
             if (!row.hasFullReviewText && reviewed.text.startsWith(text)) return "textUnavailable";
             return "textChanged";
         }
+        const fingerprint = await getReviewedFingerprint(text);
+        if (fingerprint !== reviewed.fingerprint) return row.hasFullReviewText ? "textChanged" : "textUnavailable";
         return null;
     }
 
     function showReviewedListState() {
-        reviewedBtn.textContent = reviewedReviews ? `검수 목록 ${reviewedReviews.size}건` : "검수 목록 불러오기";
+        reviewedBtn.textContent = reviewedReviews ?
+            `검수 목록 ${reviewedReviews.size}건${rememberedReviewedList ? " · 저장됨" : ""}` : "검수 목록 불러오기";
         reviewedClear.hidden = !reviewedReviews;
         modeSelect.value = "AUTO_ALL";
         runBtn.innerText = getIdleRunBtnText();
@@ -1809,7 +1845,16 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     reviewedFile.oncancel = () => { inspectAfterFileLoad = false; };
     reviewedClear.onclick = () => {
         if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
+        try {
+            localStorage.removeItem(reviewedStorageKey);
+        } catch (error) {
+            if (rememberedReviewedList) {
+                alert("브라우저에 저장된 검수 목록을 삭제하지 못했습니다.");
+                return;
+            }
+        }
         reviewedReviews = null;
+        rememberedReviewedList = false;
         showReviewedListState();
     };
     reviewedFile.onchange = async () => {
@@ -1826,6 +1871,15 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
             if (preparingReply || isAutoLoopRunning) return;
             reviewedReviews = parsed;
             loaded = true;
+            rememberedReviewedList = false;
+            try {
+                localStorage.removeItem(reviewedStorageKey);
+                await rememberReviewedList(parsed);
+                rememberedReviewedList = true;
+            } catch (error) {
+                console.warn("[베베숲 AI] 검수 목록을 브라우저에 저장하지 못했습니다.", error);
+                alert("검수 목록은 이번 탭에서 사용할 수 있습니다. 브라우저 저장이 차단되어 새로고침 후에는 다시 선택해야 합니다.");
+            }
             showReviewedListState();
             const counts = { WIPES: 0, SKINCARE: 0, DETERGENT: 0 };
             for (const item of parsed.values()) counts[item.category]++;
@@ -1839,6 +1893,14 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
         if (loaded && inspect) await testBtn.onclick();
     };
+
+    try {
+        reviewedReviews = restoreReviewedList();
+        rememberedReviewedList = Boolean(reviewedReviews);
+        if (reviewedReviews) showReviewedListState();
+    } catch (error) {
+        console.warn("[베베숲 AI] 저장한 검수 목록을 복원하지 못했습니다.", error);
+    }
 
     modeSelect.onchange = () => {
         if (!preparingReply && !isAutoLoopRunning) {
@@ -1991,7 +2053,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         const BATCH_TARGET_LIMIT = 50;
 
         const isGrid = reviewInfo.type === "AG_GRID";
-        const checked = await visitReviewPage(reviewInfo, (rowData, checkbox) => {
+        const checked = await visitReviewPage(reviewInfo, async (rowData, checkbox) => {
             const { reviewNo, prodName, optionInfo, reviewText, score, isAnswered } = rowData;
             if (!firstReviewNo && reviewNo) firstReviewNo = reviewNo;
 
@@ -2012,7 +2074,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                     outsideReviewedList++;
                     return;
                 }
-                const mismatch = getReviewedMismatch(rowData, reviewed, category);
+                const mismatch = await getReviewedMismatch(rowData, reviewed, category);
                 if (mismatch) {
                     reviewedMismatch[mismatch]++;
                     return;
@@ -2049,12 +2111,12 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         if (batch.length === 0) return { status: "EMPTY", ...summary };
 
         const wanted = new Set(batch);
-        await visitReviewPage(reviewInfo, (row, checkbox) => {
+        await visitReviewPage(reviewInfo, async (row, checkbox) => {
             if (!checkbox || checkbox.disabled) return;
             const eligible = wanted.has(row.reviewNo) && !row.isHidden && !row.isAnswered &&
                 !(processedReviewNos && processedReviewNos.has(row.reviewNo)) &&
                 classifyProductCategory(row.prodName, row.optionInfo) === category &&
-                (reviewedList ? getReviewedMismatch(row, reviewedList.get(row.reviewNo), category) === null :
+                (reviewedList ? await getReviewedMismatch(row, reviewedList.get(row.reviewNo), category) === null :
                     getReviewExclusion(row.score, row.reviewText, row.hasFullReviewText) === null &&
                     (!isGrid || row.replyStatusKnown));
             if (checkbox.checked !== eligible) checkbox.click();
