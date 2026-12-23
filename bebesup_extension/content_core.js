@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.26 (전체 선별 점검)
+                v2.8.27 (검수 목록 선별·페이지 확인)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -358,35 +358,92 @@
     }
 
     function getReviewPager(info) {
-        const selectors = "nav, [role='navigation'], .pagination, .paginate, .pagination_wrap, .ag-paging-panel";
-        const pagers = [...info.doc.querySelectorAll(selectors)].filter(nav => {
-            if (!(info.table.compareDocumentPosition(nav) & 4) || !isVisible(nav)) return false;
-            return [...nav.querySelectorAll("button, a")].some(control => /^\d+$/.test(control.textContent.trim()));
-        });
-        const innermost = pagers.filter(pager => !pagers.some(other => other !== pager && pager.contains(other)));
-        if (innermost.length !== 1) return null;
-        const controls = [...innermost[0].querySelectorAll("button, a")].filter(isVisible);
-        const numbered = controls.filter(control => /^\d+$/.test(control.textContent.trim()));
-        if (!numbered.length) return null;
-        const enabled = control => control && !control.disabled && control.getAttribute("aria-disabled") !== "true";
-        const active = numbered.find(control => control.getAttribute("aria-current") === "page" ||
-            control.getAttribute("aria-selected") === "true" || control.getAttribute("aria-pressed") === "true" ||
-            /(?:^|[\s_-])(?:is[-_]?)?(?:active|selected|current|on)(?:$|[\s_-])/i.test(control.className + " " + control.parentElement.className));
-        const currentControl = active || numbered.find(control => !enabled(control)) || (numbered.length === 1 ? numbered[0] : null);
-        const current = currentControl ? Number(currentControl.textContent.trim()) : null;
-        const nextNumber = current === null ? null : numbered.find(control => Number(control.textContent.trim()) === current + 1);
-        const pageOne = numbered.find(control => Number(control.textContent.trim()) === 1);
-        const first = current === 1 ? null : [pageOne, ...controls].find(control => enabled(control) &&
-            (control === pageOne || /^(?:첫\s*페이지|처음\s*페이지|first\s*page)$/i.test(
-                (control.getAttribute("aria-label") || control.title || control.textContent).trim())));
-        if (enabled(nextNumber)) return { current, first, next: nextNumber };
-        const afterNumbers = controls.slice(controls.indexOf(numbered.at(-1)) + 1);
-        const onLastNumber = current === Number(numbered.at(-1).textContent.trim());
-        const nextArrow = afterNumbers.find(control =>
-            /^(?:다음\s*페이지|next\s*page)$/i.test((control.getAttribute("aria-label") || control.title || control.textContent).trim())) ||
-            (onLastNumber && afterNumbers.length === 1 ? afterNumbers[0] : null);
-        if (nextArrow) return { current, first, next: enabled(nextArrow) ? nextArrow : null };
-        return onLastNumber && afterNumbers.length === 0 ? { current, first, next: null } : null;
+        if (!info.table) return null;
+
+        const buttonSelector = "button, a, [role='button']";
+        const numberSelector = `${buttonSelector}, strong, em, [aria-current='page'], span[class*='current' i], span[class*='selected' i]`;
+        const label = control => (control.textContent || "").trim();
+        const isNumber = control => /^[1-9]\d*$/u.test(label(control));
+        const enabled = control => control?.matches(buttonSelector) && !control.disabled &&
+            control.getAttribute("aria-disabled") !== "true" &&
+            !/(?:^|[\s_-])(?:is[-_]?)?disabled(?:$|[\s_-])/i.test(control.getAttribute("class") || "") &&
+            !control.closest("[inert]");
+        const accessibleName = control =>
+            (control.getAttribute("aria-label") || control.getAttribute("title") || label(control)).trim();
+        const isCurrent = control => {
+            const item = control.closest("li") || control.parentElement;
+            return ["page", "true"].includes(control.getAttribute("aria-current")) ||
+                control.getAttribute("aria-selected") === "true" ||
+                control.getAttribute("aria-pressed") === "true" ||
+                control.matches("strong, em") ||
+                /(?:^|[\s_-])(?:is[-_]?)?(?:active|selected|current|on)(?:$|[\s_-])/i
+                    .test(`${control.getAttribute("class") || ""} ${item?.getAttribute("class") || ""}`);
+        };
+        const afterGrid = element => !info.table.contains(element) &&
+            Boolean(info.table.compareDocumentPosition(element) & 4) &&
+            !element.closest("#bebesup-helper-panel, [role='dialog'], table tbody, .ag-row") && isVisible(element);
+
+        const parse = (container, structural = false) => {
+            if (!afterGrid(container)) return null;
+            const controls = [...container.querySelectorAll(numberSelector)].filter(control =>
+                isVisible(control) && !control.parentElement?.closest(buttonSelector) &&
+                (control.matches(buttonSelector) || !control.querySelector(buttonSelector)));
+            if (controls.length > 24) return null;
+            const numbered = controls.filter(isNumber);
+            if (!numbered.length) return null;
+            const values = numbered.map(control => Number(label(control)));
+            if (values.some((number, index) => index > 0 && number !== values[index - 1] + 1)) return null;
+            const leading = controls.slice(0, controls.indexOf(numbered[0]));
+            const trailing = controls.slice(controls.indexOf(numbered.at(-1)) + 1);
+            const arrows = list => list.filter(control => control.matches(buttonSelector) &&
+                (/^[<>‹›«»←→]$/u.test(label(control)) || /이전|다음|처음|마지막|previous|next|first|last/i.test(accessibleName(control)) ||
+                    (!accessibleName(control) && Boolean(control.querySelector("svg, i, img")))));
+            const backArrows = arrows(leading);
+            const forwardArrows = arrows(trailing);
+            if (structural && (numbered.length < 2 || !backArrows.length || !forwardArrows.length ||
+                backArrows.length !== leading.length || forwardArrows.length !== trailing.length)) return null;
+
+            const active = numbered.filter(isCurrent);
+            const disabled = numbered.filter(control => !enabled(control));
+            if (active.length > 1 || (!active.length && disabled.length > 1)) return null;
+            const currentControl = active[0] || disabled[0] ||
+                (numbered.length === 1 && !structural ? numbered[0] : null) ||
+                (backArrows.length === 1 && !enabled(backArrows[0]) && values[0] === 1 ? numbered[0] : null) ||
+                (forwardArrows.length === 1 && !enabled(forwardArrows[0]) ? numbered.at(-1) : null);
+            if (!currentControl) return null;
+            const current = Number(label(currentControl));
+            const pageOne = numbered.find(control => label(control) === "1");
+            const firstButton = backArrows.find(control => /^(?:첫\s*페이지|처음\s*페이지|first\s*page)$/i.test(accessibleName(control)));
+            const first = current === 1 ? null : [pageOne, firstButton].find(enabled);
+            const nextNumber = numbered.find(control => Number(label(control)) === current + 1);
+            if (enabled(nextNumber)) return { current, first, next: nextNumber };
+            if (current !== values.at(-1)) return null;
+            const nextArrow = forwardArrows.find(control => /^(?:다음(?:\s*페이지)?|next(?:\s*page)?)$/i.test(accessibleName(control))) ||
+                (forwardArrows.length === 1 ? forwardArrows[0] : null);
+            if (nextArrow) return { current, first, next: enabled(nextArrow) ? nextArrow : null };
+            return trailing.length === 0 ? { current, first, next: null } : null;
+        };
+
+        const selectors = "nav, [role='navigation'], [class*='pagination' i], .paginate, .ag-paging-panel";
+        const named = [...info.doc.querySelectorAll(selectors)].map(element => [element, parse(element)])
+            .filter(([, result]) => result);
+        const innermost = named.filter(([element]) => !named.some(([other]) => other !== element && element.contains(other)));
+        if (innermost.length === 1) return innermost[0][1];
+        if (innermost.length > 1) return null;
+
+        // 일부 목록에서는 페이지 번호와 화살표가 일반 div 아래에 표시된다.
+        const groups = new Map();
+        for (const number of info.doc.querySelectorAll(numberSelector)) {
+            if (!isNumber(number) || !afterGrid(number)) continue;
+            let container = number.parentElement;
+            for (let depth = 0; container && depth < 5 && afterGrid(container); depth++, container = container.parentElement) {
+                const result = parse(container, true);
+                if (!result) continue;
+                groups.set(container, result);
+                break;
+            }
+        }
+        return groups.size === 1 ? groups.values().next().value : null;
     }
 
     function getVisibleReviewPageKey(info) {
@@ -1686,6 +1743,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     const reviewedFile = panel.querySelector("#bebesup-reviewed-file");
     let reviewedReviews = null;
     let loadingReviewedFile = false;
+    let inspectAfterFileLoad = false;
 
     function normalizeReviewedText(value) {
         const entities = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " ", hearts: "♥", lsquo: "‘", rsquo: "’", hellip: "…" };
@@ -1741,9 +1799,14 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         runBtn.innerText = getIdleRunBtnText();
     }
 
-    reviewedBtn.onclick = () => {
-        if (!preparingReply && !isAutoLoopRunning && !loadingReviewedFile) reviewedFile.click();
-    };
+    function chooseReviewedFile(inspectAfterLoad = false) {
+        if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
+        inspectAfterFileLoad = inspectAfterLoad;
+        reviewedFile.click();
+    }
+
+    reviewedBtn.onclick = () => chooseReviewedFile();
+    reviewedFile.oncancel = () => { inspectAfterFileLoad = false; };
     reviewedClear.onclick = () => {
         if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
         reviewedReviews = null;
@@ -1751,23 +1814,30 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
     };
     reviewedFile.onchange = async () => {
         const file = reviewedFile.files?.[0];
+        const inspect = inspectAfterFileLoad;
+        inspectAfterFileLoad = false;
         reviewedFile.value = "";
         if (!file || preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
         loadingReviewedFile = true;
+        let loaded = false;
         try {
             if (file.size > 12_000_000) throw new Error("검수 목록이 너무 큽니다.");
             const parsed = parseReviewedList(await file.text());
             if (preparingReply || isAutoLoopRunning) return;
             reviewedReviews = parsed;
+            loaded = true;
             showReviewedListState();
             const counts = { WIPES: 0, SKINCARE: 0, DETERGENT: 0 };
             for (const item of parsed.values()) counts[item.category]++;
-            alert(`검수 목록 ${parsed.size}건을 불러왔습니다.\n물티슈 ${counts.WIPES}건 · 스킨케어 ${counts.SKINCARE}건 · 세제 ${counts.DETERGENT}건\n상품군을 선택한 다음 [검수 목록 자동 등록 시작]을 한 번 누르세요. 답글 등록과 다음 배치는 자동으로 진행됩니다.`);
+            if (!inspect) {
+                alert(`검수 목록 ${parsed.size}건을 불러왔습니다.\n물티슈 ${counts.WIPES}건 · 스킨케어 ${counts.SKINCARE}건 · 세제 ${counts.DETERGENT}건\n상품군을 선택한 다음 [검수 목록 자동 등록 시작]을 한 번 누르세요. 답글 등록과 다음 배치는 자동으로 진행됩니다.`);
+            }
         } catch (error) {
             alert(`검수 목록을 불러오지 못했습니다. ${error.message}`);
         } finally {
             loadingReviewedFile = false;
         }
+        if (loaded && inspect) await testBtn.onclick();
     };
 
     modeSelect.onchange = () => {
@@ -2182,6 +2252,10 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     testBtn.onclick = async () => {
         if (preparingReply || isAutoLoopRunning || loadingReviewedFile) return;
+        if (!reviewedReviews?.size) {
+            chooseReviewedFile(true);
+            return;
+        }
         preparingReply = true;
         testBtn.disabled = true;
         testBtn.innerText = "페이지 검사 중...";
@@ -2339,7 +2413,7 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
         if (mode === "AUTO_ALL") {
             if (!reviewedReviews?.size) {
-                reviewedFile.click();
+                chooseReviewedFile();
                 return;
             }
             await runAutoLoop(category);
