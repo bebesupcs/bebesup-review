@@ -44,7 +44,7 @@
                 베베숲 AI
             </span>
             <span id="bebesup-patch-badge" style="font-size:10px; color:#666; background:#f1f5f9; padding:1px 6px; border-radius:10px; font-weight:normal;" title="GitHub 실시간 핫패치 연결됨">
-                v2.8.29 (자동 등록 버튼 통합)
+                v2.8.30 (등록 후 답글 상태 재확인)
             </span>
             <button id="bebesup-update-check-btn" title="깃허브에서 최신 패치를 즉시 확인하고 동기화합니다." style="background:none; border:none; cursor:pointer; font-size:11px; padding:0 2px;" onclick="window.__BEBESUP_FORCE_UPDATE__ && window.__BEBESUP_FORCE_UPDATE__()">🔄</button>
         </div>
@@ -1905,17 +1905,21 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
 
     // 스마트스토어 상단 [검색] 버튼 탐색 함수 (새로고침 없이 다음 목록을 즉시 불러오기 위함)
     function findSearchButton(targetDoc = document) {
-        const docs = getAllDocs();
-        if (targetDoc && !docs.includes(targetDoc)) docs.unshift(targetDoc);
-
+        const docs = [targetDoc, ...getAllDocs()].filter((doc, i, all) => doc && all.indexOf(doc) === i);
         for (const doc of docs) {
-            const btns = Array.from(doc.querySelectorAll("button, a.btn, .btn, input[type='button'], input[type='submit']"));
-            for (const b of btns) {
-                if (b.closest && b.closest("#bebesup-helper-panel")) continue;
-                const txt = (b.innerText || b.value || b.textContent || "").trim().replace(/\s+/g, "");
-                if (txt === "검색" || (txt.startsWith("검색") && !txt.includes("상세") && !txt.includes("초기화") && !txt.includes("조건") && !txt.includes("결과"))) {
-                    return b;
-                }
+            const buttons = [...doc.querySelectorAll("button, a.btn, input[type='button'], input[type='submit'], [role='button']")];
+            const searchButtons = buttons.filter(button => {
+                if (button.disabled || !isVisible(button) ||
+                    button.closest("#bebesup-helper-panel, .ag-row, tbody, [role='dialog'], [role='alertdialog'], .modal-content")) return false;
+                const label = (button.innerText || button.value || button.textContent || "").replace(/\s+/g, "");
+                return /^(?:검색|조회)$/u.test(label);
+            });
+            if (searchButtons.length === 1) return searchButtons[0];
+            if (searchButtons.length > 1) {
+                const reviewInfo = findReviewTableInfo();
+                if (reviewInfo.doc !== doc || !reviewInfo.table) continue;
+                const beforeGrid = searchButtons.filter(button => reviewInfo.table.compareDocumentPosition(button) & 2);
+                if (beforeGrid.length === 1) return beforeGrid[0];
             }
         }
         return null;
@@ -2124,29 +2128,136 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         }
 
         if (options.shouldStop?.()) return { status: "STOPPED" };
+        const initialPage = getReviewPager(reviewInfo)?.current || 1;
         const submitResult = await submitReplyModal(modalInfo);
         if (submitResult.status !== "SUBMITTED") return { ...submitResult, reviewInfo };
 
-        const confirmedReviewNumbers = await confirmRegisteredReviews(selectedReviewNumbers);
-        for (const num of confirmedReviewNumbers) processedReviewNos?.add(num);
-        const count = confirmedReviewNumbers.size;
-        const status = count === selectedCount ? "REGISTERED" : "REGISTRATION_UNCONFIRMED";
-        return { status, count, selectedCount, reviewInfo };
+        runBtn.innerText = `⏳ 답글 등록 여부 확인 중 (${selectedCount}건)`;
+        const verification = await confirmRegisteredReviews(selectedReviewNumbers, reviewInfo.doc, initialPage, options.shouldStop);
+        for (const num of verification.confirmed) processedReviewNos?.add(num);
+        const count = verification.confirmed.size;
+        const status = verification.restoreFailed || count !== selectedCount ? "REGISTRATION_UNCONFIRMED" : "REGISTERED";
+        return { status, count, selectedCount, reviewInfo, verification };
     }
 
-    async function confirmRegisteredReviews(selectedReviewNumbers) {
+    function findUnansweredReviewFilter(doc) {
+        const fields = [...doc.querySelectorAll("th, label, legend, [role='radiogroup'], [aria-label]")].filter(field =>
+            !field.closest("#bebesup-helper-panel, .ag-header, .ag-row, [role='dialog']") &&
+            /^(?:판매자)?(?:답글|답변)(?:등록)?여부$/u.test(
+                (field.getAttribute("aria-label") || field.textContent || "").replace(/\s+/g, "")));
+        const filters = new Map();
+        const labelOf = control => (control.getAttribute("aria-label") ||
+            [...(control.labels || [])].map(label => label.textContent).join(" ") ||
+            control.textContent || control.value || "").replace(/\s+/g, "");
+        const isUnanswered = label => /^(?:(?:판매자)?(?:답글|답변))?(?:미등록|미작성|미답변|미답글|없음|N)$/iu.test(label);
+        const isAll = label => /^전체(?:보기)?$/u.test(label);
+        for (const field of fields) {
+            const group = field.matches("th") ? field.nextElementSibling :
+                field.matches("[role='radiogroup'], select") ? field : field.closest("fieldset") || field.parentElement;
+            if (!group) continue;
+            const selects = group.matches("select") ? [group] : [...group.querySelectorAll("select")];
+            for (const select of selects) {
+                if (select.disabled || !isVisible(select)) continue;
+                const current = select.selectedOptions[0];
+                const all = [...select.options].filter(option => !option.disabled && isAll(labelOf(option)));
+                if (!current || !isUnanswered(labelOf(current)) || all.length !== 1) continue;
+                const set = option => {
+                    select.value = option.value;
+                    select.dispatchEvent(new (doc.defaultView.Event)("change", { bubbles: true }));
+                };
+                filters.set(select, { showAll: () => set(all[0]), restore: () => set(current) });
+            }
+            const controls = [...group.querySelectorAll("input[type='radio'], [role='radio']")];
+            const selected = controls.filter(control => control.checked || control.getAttribute("aria-checked") === "true");
+            const all = controls.filter(control => !control.disabled && control.getAttribute("aria-disabled") !== "true" && isAll(labelOf(control)));
+            if (selected.length !== 1 || !isUnanswered(labelOf(selected[0])) || all.length !== 1) continue;
+            const current = selected[0];
+            const sameGroup = current.matches("input") ?
+                current.name && all[0].matches("input") && current.name === all[0].name : all[0].matches("[role='radio']");
+            if (sameGroup) filters.set(current, { showAll: () => all[0].click(), restore: () => current.click() });
+        }
+        return filters.size === 1 ? filters.values().next().value : null;
+    }
+
+    async function confirmRegisteredReviews(selectedReviewNumbers, targetDoc, initialPage, shouldStop) {
         const confirmed = new Set();
-        try {
-            const currentInfo = findReviewTableInfo();
-            await visitReviewPage(currentInfo, row => {
-                if (selectedReviewNumbers.has(row.reviewNo) && row.isReplyRegistered) {
-                    confirmed.add(row.reviewNo);
-                }
+        const found = new Set();
+        const unanswered = new Set();
+        const unknownStatus = new Set();
+        let restoreFailed = false;
+        const done = () => confirmed.size === selectedReviewNumbers.size;
+        const scan = async info => {
+            if (info.doc !== targetDoc || !info.rows.length) return;
+            await visitReviewPage(info, row => {
+                if (!selectedReviewNumbers.has(row.reviewNo) || confirmed.has(row.reviewNo)) return;
+                found.add(row.reviewNo);
+                unanswered.delete(row.reviewNo);
+                unknownStatus.delete(row.reviewNo);
+                if (row.isReplyRegistered) confirmed.add(row.reviewNo);
+                else if (row.replyStatusKnown && !row.isAnswered) unanswered.add(row.reviewNo);
+                else unknownStatus.add(row.reviewNo);
             }, "registration");
+        };
+
+        const readVisiblePage = async () => {
+            try {
+                await scan(findReviewTableInfo());
+            } catch (error) {
+                console.warn("[베베숲 AI] 현재 페이지의 답글 상태 읽기 실패", error);
+            }
+        };
+
+        const scanRefreshedPages = async () => {
+            if (!await refreshReviewList(targetDoc)) return;
+            const visited = new Set();
+            for (let i = 0; i < Math.min(Math.max(initialPage + 2, 3), 30); i++) {
+                const info = findReviewTableInfo();
+                if (info.doc !== targetDoc || !info.rows.length) return;
+                const key = getVisibleReviewPageKey(info);
+                if (!key || visited.has(key)) return;
+                visited.add(key);
+                await scan(info);
+                if (done() || shouldStop?.()) return;
+                const pager = getReviewPager(info);
+                if (!pager?.next || !await advanceReviewPage(info, pager)) return;
+            }
+        };
+
+        try {
+            await readVisiblePage();
+            if (!done() && !shouldStop?.()) {
+                await sleep(900);
+                await readVisiblePage();
+            }
+            if (!done() && !shouldStop?.()) {
+                const filter = findUnansweredReviewFilter(targetDoc);
+                if (!filter) {
+                    await scanRefreshedPages();
+                } else if (findSearchButton(targetDoc)) {
+                    try {
+                        filter.showAll();
+                        await scanRefreshedPages();
+                    } finally {
+                        try {
+                            filter.restore();
+                            restoreFailed = !await refreshReviewList(targetDoc);
+                        } catch (error) {
+                            restoreFailed = true;
+                            console.warn("[베베숲 AI] 기존 답글 검색 조건 복원 실패", error);
+                        }
+                    }
+                }
+            }
         } catch (error) {
             console.warn("[베베숲 AI] 답글 등록 결과 확인 실패", error);
         }
-        return confirmed;
+        return {
+            confirmed,
+            missing: selectedReviewNumbers.size - found.size,
+            unanswered: unanswered.size,
+            unknownStatus: unknownStatus.size,
+            restoreFailed
+        };
     }
 
     async function findAndPrepareReplyBatch(category, options = {}) {
@@ -2209,7 +2320,13 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
         analyzeBtn.disabled = true;
 
         try {
-            const startInfo = findReviewTableInfo();
+            let startInfo = findReviewTableInfo();
+            if (startInfo.rows.length && findSearchButton(startInfo.doc)) {
+                runBtn.innerText = "⏳ 등록하기 전에 현재 답글 여부 확인 중";
+                await refreshReviewList(startInfo.doc);
+                startInfo = findReviewTableInfo();
+            }
+            if (!isAutoLoopRunning) return;
             const startPager = startInfo.rows.length ? getReviewPager(startInfo) : null;
             if (startPager?.first && !await advanceReviewPage(startInfo, { next: startPager.first })) {
                 throw new Error("첫 페이지로 이동하지 못했습니다.");
@@ -2243,7 +2360,9 @@ ${Object.entries(data.issueCounts).filter(([k,v]) => v > 0).map(([k,v]) => `• 
                 }
 
                 if (result.status === "REGISTRATION_UNCONFIRMED") {
-                    alert(`⚠️ 답글 등록 결과를 모두 확인하지 못해 자동 실행을 중단했습니다.\n이번 배치 ${result.selectedCount}건 중 등록 확인 ${result.count}건\n누적 등록 확인 ${totalSuccess}건\n재실행 전에 스마트스토어 목록의 답글 여부를 확인해 주세요.`);
+                    const details = result.verification;
+                    const message = details.restoreFailed ? "기존 검색 조건을 복원하지 못했습니다." : "답글 등록 상태를 모두 확인하지 못했습니다.";
+                    alert(`⚠️ ${message} 자동 실행을 중단했습니다.\n이번 배치 ${result.selectedCount}건 중 등록 확인 ${result.count}건\n목록에 미표시 ${details.missing}건 · 미답변 표시 ${details.unanswered}건 · 상태 미확인 ${details.unknownStatus}건\n누적 등록 확인 ${totalSuccess}건\n재실행 전에 스마트스토어 목록의 답글 여부를 확인해 주세요.`);
                     return;
                 }
 
